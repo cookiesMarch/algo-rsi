@@ -280,7 +280,12 @@ class Projects:
         if path == "template" and not query:
             return intake.template()
         if path == "state" and not query:
+            try:
+                provider = settings.configured_provider()
+            except ValueError:
+                provider = None  # Keep historical records available.
             return {
+                "provider": provider,
                 "sources": self.sources,
                 "records": self.summaries(),
                 "active": self.active,
@@ -708,6 +713,7 @@ class Projects:
                     else {}
                 ),
                 "baseline": baseline,
+                "routePoints": insights.route_points(files, plan),
                 "guardDefinitions": intake.guard_definitions(
                     files, plan["config"], native
                 ),

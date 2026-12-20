@@ -10,6 +10,7 @@ const outcomes = {
 }
 
 let reset = () => {}
+let runChecks
 let evidence=null
 let running=false
 export function testReport(){ return evidence }
@@ -23,6 +24,15 @@ export function testExamples(container) {
   const input=container.querySelector('[data-test-json]')
   if (input?.dataset.fixtureError) throw Error(input.dataset.fixtureError)
   return input?.value.trim()?parseExamples(input.value):input?.dataset.edited?[]:undefined
+}
+
+export async function testBeforePlan(container, examples) {
+  if (container.hidden || !examples?.some(row=>row?.score===null) ||
+      !examples.some(row=>Number.isFinite(row?.score))) return
+  const result=evidence??await runChecks(examples, true)
+  if (['passed','unavailable'].includes(result?.status) && !result.selftestGate?.blocked) return
+  container.querySelector('details').open=true
+  throw Error(selftestGateMessage(result?.selftestGate))
 }
 
 export function selftestGateMessage(gate) {
@@ -153,7 +163,7 @@ export function offerTests(container, examples, previous = null, keepEditor = fa
 
   editor.hidden = false
   editor.innerHTML = `<h3>核对建议示例</h3>
-    <p>根据已确认的规则核对预期目标函数值或拒绝条件。带合成输入的示例独立运行，其余使用开发集。</p>
+    <p>根据已确认的规则核对预期目标函数值或拒绝条件。带合成输入的示例独立运行，其余使用评测集。</p>
     ${examples.map(suggestionRow).join('')}
     <button type="button" data-adopt-tests>${input.value.trim()?'添加到现有示例':'采用这些示例'}</button>
     <p data-adopt-status role="status"></p>`
@@ -255,15 +265,18 @@ export function mountTests(container, files, run, changed = () => {}) {
     input.dataset.edited='true'
     reset(true)
   })
-  button.addEventListener('click', async () => {
+  const execute = async (examples, automatic=false) => {
     reset()
     const current = revision
     button.disabled = true
     running=true
     status.textContent = '正在运行评测器自测…'
     try {
-      const result = await run(testExamples(container)??[])
-      if (current !== revision) return
+      const result = await run(examples??testExamples(container)??[])
+      if (current !== revision) {
+        if (automatic) throw Error('实验输入已变更，请重新预检。')
+        return
+      }
       evidence=result
       const execution = {passed: '运行通过', failed: '运行失败', 'not-run': '未运行'}
       status.textContent = [execution[result.execution], result.message || outcomes[result.status]]
@@ -277,15 +290,22 @@ export function mountTests(container, files, run, changed = () => {}) {
       rows.hidden = !result.rows.length
       changed()
       if (result.status === 'failed' || result.status === 'error') source.open = true
+      return result
     } catch (error) {
       if (current === revision) {
         status.textContent = error.message
         source.open = true
         changed()
       }
+      if (automatic) {
+        container.querySelector('details').open=true
+        throw error
+      }
     } finally {
       button.disabled = false
       if (button.isConnected!==false) running=false
     }
-  })
+  }
+  runChecks=execute
+  button.addEventListener('click',()=>execute())
 }

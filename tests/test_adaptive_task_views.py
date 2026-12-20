@@ -62,7 +62,7 @@ def test_phased_search_discloses_budget_and_only_displays_recorded_decisions():
           assert.match(view(old),/每 20 次/)
           assert.doesNotMatch(view(old),/精细收敛/)
         }
-        assert.match(planPage(plan),/id="consent">/)
+        assert.match(planPage(plan),/data-act="start">/)
         const inspect=(base,phaseDecision)=>{
           const record={...base,id:'example',mode:'codex',status:'completed',best:'P01',
             selected:'P01',events:[{id:'P01',parent:'P00',phase:'finished',verdict:'promoted',

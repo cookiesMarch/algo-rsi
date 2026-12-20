@@ -65,11 +65,12 @@ class Gate:
         return digest([family, entry, files.get(entry.partition(":")[0])])
 
     def binding(self, snapshot, config):
+        inputs = {key: value for key, value in config.items() if key != "title"}
         return digest(
             {
-                "version": 1,
+                "version": 2,
                 "snapshot": snapshot,
-                "config": {"searchGuards": {}} | config,
+                "config": {"searchGuards": {}} | inputs,
             }
         )
 

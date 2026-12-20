@@ -99,10 +99,11 @@ export function versionSolution(record,row) {
   const graphics=circles?circleLayout(row,circles):route(record.routePoints,row)
   if (!graphics) return ''
   const data=encodeURIComponent(JSON.stringify({run:record.id,version:row.id,dataset:'development',evaluation:e},null,2))
-  const metrics=circles?`半径总和 ${radiusSum(e).toFixed(9)} · 距 BKS ${gapText(gap)}`:'客户访问顺序'
+  const metrics=circles&&!record.id&&row.id==='P00'?`距 BKS ${gapText(gap,4)}`:
+    circles?`半径总和 ${radiusSum(e).toFixed(9)} · 距 BKS ${gapText(gap)}`:'客户访问顺序'
   return `<figure class="version-solution">${graphics}<figcaption>
     <b>${h(row.id)} · ${metrics}</b>
-    <a class="secondary" download="${h(record.id)}-${h(row.id)}.json"
+    <a class="secondary" download="${h(record.id||'baseline')}-${h(row.id)}.json"
       href="data:application/json;charset=utf-8,${data}">下载本版${circles?'布局':'路线'} JSON</a>
   </figcaption></figure>`
 }

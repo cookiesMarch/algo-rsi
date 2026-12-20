@@ -13,7 +13,7 @@ def test_suggested_examples_are_edited_and_explicitly_adopted():
         text=True,
         input=r"""
         import assert from 'node:assert/strict'
-        import {mountTests,offerTests,resetTests,testExamples,testReport} from './web/selftest.js'
+        import {mountTests,offerTests,resetTests,testBeforePlan,testExamples,testReport} from './web/selftest.js'
 
         const makeNode=()=>({
           dataset:{},events:{},children:[],
@@ -158,5 +158,33 @@ def test_suggested_examples_are_edited_and_explicitly_adopted():
         unfilled.value=''
         unfilled.events.input()
         assert.deepEqual(testExamples(container),[])
+
+        let autoCalls=0, autoResult=result
+        nodes.details.open=false
+        mountTests(container,{},async()=>{autoCalls++; return autoResult})
+        const pair=[{name:'正例',outputs:[1],score:4},{name:'反例',outputs:[-1],score:null}]
+        await testBeforePlan(container,pair.slice(0,1))
+        container.hidden=true
+        await testBeforePlan(container,pair)
+        container.hidden=false
+        assert.equal(autoCalls,0)
+        await assert.rejects(testBeforePlan(container,pair))
+        await assert.rejects(testBeforePlan(container,pair))
+        assert.equal(autoCalls,1)
+        assert.equal(nodes.details.open,true)
+        assert.match(nodes.ul.children[0].textContent,/预期 4 · 实际 0/)
+        autoResult={...result,status:'passed'}
+        resetTests(true)
+        await testBeforePlan(container,pair)
+        await testBeforePlan(container,pair)
+        assert.equal(autoCalls,2)
+        // A busy workspace has no test outcome. A new click after it clears may retry.
+        mountTests(container,{},async()=>{
+          if (++autoCalls===3) throw Error('busy')
+          return autoResult
+        })
+        await assert.rejects(testBeforePlan(container,pair),/busy/)
+        await testBeforePlan(container,pair)
+        assert.equal(autoCalls,4)
         """,
     )

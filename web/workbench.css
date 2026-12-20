@@ -45,11 +45,11 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 #definition-fields :is(h2,p) { margin:0 0 10px; line-height:1.6; white-space:pre-wrap }
 #definition-fields h2 { font-size:18px }
 #locked-goal { color:var(--ink); font-size:15px; font-weight:560 }
-#locked-description,#locked-sources,#dataset-summary { font-size:13px; line-height:1.65; color:var(--muted) }
+#locked-description,#locked-sources { font-size:13px; line-height:1.65; color:var(--muted) }
 #locked-sources { margin-bottom:10px }
 #definition-rules #business-guards p { margin:0; font-size:14px; line-height:1.65 }
 #business-guards ul { margin:0 0 8px; padding-left:18px; line-height:1.7 }
-#definition-rules #source-options summary,#business-guards summary { padding-block:5px }
+#business-guards summary { padding-block:5px }
 #scope-options { border:0 }
 #scope-options summary { width:fit-content; padding:0 0 6px }
 #selection > span { font-size:13px; color:var(--ink); overflow-wrap:anywhere }

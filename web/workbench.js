@@ -270,47 +270,36 @@ export function authorization(plan) {
   $('summary').scrollTop=0
 }
 
-// A checked box belongs only to the preflight that rendered it. Never restore
-// consent from browser form state or carry it across a changed plan.
-let approval=null
+// Rendering a plan authorizes nothing. Only its own start button can consume it.
+let launch=null
 function launchKey(plan) {
   const {ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext}=plan
   return JSON.stringify([ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext])
 }
 
 export function clearLaunch() {
-  approval=null
-  const box=$('consent')
-  if (!box) return
-  box.checked=false
-  box.disabled=true
-  box.onchange=null
-  document.querySelector('[data-act="start"]').disabled=true
+  if (launch) launch.button.disabled=true
+  launch=null
 }
 
 export function bindLaunch(plan) {
-  const box=$('consent'), button=document.querySelector('[data-act="start"]')
-  const key=launchKey(plan)
-  approval=null
-  box.checked=false
-  button.disabled=true
-  box.onchange=()=>{
-    if (box.disabled || launchIssue(plan) || key!==launchKey(plan)) return clearLaunch()
-    approval=box.checked?{plan,key,box}:null
-    button.disabled=!box.checked
-  }
+  clearLaunch()
+  const button=document.querySelector('[data-act="start"]')
+  if (button && !button.disabled && !launchIssue(plan)) launch={plan,button,key:launchKey(plan)}
 }
 
-export function authorized(plan) {
+export function authorized(plan,event) {
   const limit=plan?.inputs?.limit??plan?.limit
-  if (plan?.config) return !!approval && approval.plan===plan && !launchIssue(plan) &&
-    approval.box===$('consent') && approval.box.checked && !approval.box.disabled && approval.key===launchKey(plan)
+  if (plan?.config) return !!launch && launch.plan===plan && !launchIssue(plan) &&
+    event?.isTrusted===true && event.type==='click' && event.target===launch.button &&
+    launch.button===document.querySelector('[data-act="start"]') && !launch.button.disabled &&
+    launch.key===launchKey(plan)
   return !!limit && !plan.selftestGate?.blocked && $('authorization').open && $('consent').checked &&
     (limit<=4 || $('confirm-limit').valueAsNumber===limit)
 }
 
-export function grant(plan) {
-  if (!authorized(plan)) {
+export function grant(plan,event) {
+  if (!authorized(plan,event)) {
     if (plan?.config) clearLaunch()
     throw Error('请核对本次调用上限并授权')
   }
@@ -332,9 +321,9 @@ export function preflightError(error) {
 }
 
 export function splitOptions(split) {
-  if (split) return `<div class="set-options">开发 ${h(split.developmentCount)} 例 · 独立 ${h(split.testCount)} 例
+  if (split) return `<div class="set-options">评测集 ${h(split.developmentCount)} 例 · 测试集 ${h(split.testCount)} 例
     <button type="button" class="link" data-unsplit>撤销划分</button></div>`
-  return `<details class="set-options"><summary>从开发集划分独立测试集</summary>
+  return `<details class="set-options"><summary>从评测集划分测试集</summary>
     <div><label>留出末尾 <input id="reserve-count" type="text" inputmode="numeric" value="1" maxlength="7" autocomplete="off"> 例</label>
       <button type="button" class="secondary" data-split>划分</button></div>
     <small>按原顺序划分。单实例可直接预检。</small></details>`

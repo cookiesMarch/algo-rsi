@@ -122,37 +122,37 @@ def test_quality_search_authorization_and_actual_lineage():
           const qualityContext=searchMode==='adaptive'
             ?{version:3,referenceLimit:4,referenceFormat:'mechanisms'}:plan.qualityContext
           const selected={...plan,strategy:{...strategy,searchMode},qualityContext}
-          assert.match(planPage(selected),/id="consent">/)
+          assert.match(planPage(selected),/data-act="start">/)
           assert.match(planPage({...selected,qualityContext:{...qualityContext,version:2}}),
-            /id="consent" disabled/)
+            /data-act="start" disabled/)
           if (searchMode==='adaptive') {
             const full={...selected,study:{algorithmMode:'full',stages:[6]}}
-            assert.match(prepared(full,false,''),/id="consent">/)
+            assert.match(prepared(full,false,''),/data-act="start">/)
             const phased={...full,qualityContext:{...qualityContext,version:4}}
-            assert.match(prepared(phased,false,''),/id="consent">/)
+            assert.match(prepared(phased,false,''),/data-act="start">/)
             const autonomous={...phased,qualityContext:{...phased.qualityContext,version:5}}
-            assert.match(prepared(autonomous,false,''),/id="consent">/)
+            assert.match(prepared(autonomous,false,''),/data-act="start">/)
             for (const patch of [{version:6},{referenceFormat:null},{referenceLimit:5}]) {
               assert.match(prepared({...phased,qualityContext:{...phased.qualityContext,...patch}},false,''),
-                /id="consent" disabled/)
+                /data-act="start" disabled/)
             }
-            assert.match(prepared({...phased,promptPreview:''},false,''),/id="consent" disabled/)
+            assert.match(prepared({...phased,promptPreview:''},false,''),/data-act="start" disabled/)
             for (const strategy of [legacy.strategy,{...selected.strategy,searchMode:'native'}]) {
-              assert.match(prepared({...phased,strategy},false,''),/id="consent" disabled/)
+              assert.match(prepared({...phased,strategy},false,''),/data-act="start" disabled/)
             }
             assert.match(planPage({...selected,qualityContext:plan.qualityContext}),
-              /id="consent" disabled/)
+              /data-act="start" disabled/)
             assert.match(planPage({...selected,qualityContext:{...qualityContext,referenceFormat:null}}),
-              /id="consent" disabled/)
+              /data-act="start" disabled/)
           }
           const confirmationHtml=confirmation(selected)
           assert.ok(confirmationHtml.includes(label))
           assert.match(confirmationHtml,/首轮发送预览/)
           assert.doesNotMatch(confirmationHtml,/含新最佳跟进/)
         }
-        assert.match(planPage({...plan,qualityContext:null}),/id="consent" disabled/)
-        assert.match(planPage({...plan,promptPreview:null}),/id="consent" disabled/)
-        assert.match(planPage(legacy),/id="consent" disabled/)
+        assert.match(planPage({...plan,qualityContext:null}),/data-act="start" disabled/)
+        assert.match(planPage({...plan,promptPreview:null}),/data-act="start" disabled/)
+        assert.match(planPage(legacy),/data-act="start" disabled/)
         assert.doesNotMatch(confirmation(legacy),/质量搜索|首轮发送预览/)
         assert.match(confirmation({...legacy,proposalContext:{}}),/指标名、实测值与限值/)
         const study={...plan,study:{kind:'batch',objective:'totalDistance',seconds:5,workers:6,stages:[2,6]}}

@@ -92,11 +92,11 @@ export function configureSolve(fixedSeconds=null, seconds=null) {
   field('strategy')?.dispatchEvent(new Event('strategy:solve'))
 }
 
-function reservation(seconds,solve) {
+function reservation(seconds,solve,warningOnly=false) {
   if (!seconds || solve!==200) return ''
   const reserve=90+solve+20
   return seconds<reserve?`总时长不足 ${reserve} 秒，无法启动一轮完整求解。`:
-    `每轮启动前需剩余至少 ${reserve} 秒（提案 90 秒、求解 ${solve} 秒、校验与调度 20 秒）。`
+    warningOnly?'':`每轮启动前需剩余至少 ${reserve} 秒（提案 90 秒、求解 ${solve} 秒、校验与调度 20 秒）。`
 }
 
 function usablePatience(strategy,max) {
@@ -142,6 +142,8 @@ export function configure({bounds,maxCalls}) {
     <div id="attempt-hint" role="status"></div>
     <details id="advanced"><summary>高级配置</summary>
       <small id="preview"></small>
+      ${el.dataset?.qualitySearch!=null?
+        '<small id="solve-settings" hidden>单次求解时限 <output id="solverSeconds"></output> 秒</small>':''}
       <div class="strategy-grid" id="iteration-setting">${entry('iterations',bounds)}</div>
       <h3>种群与精英</h3><div class="strategy-grid">${entries(['islands','population','archive','bins'])}</div>
       <h3>亲本采样<span id="proportions"></span></h3><div class="strategy-grid">${entries(['exploration','exploitation','weighted'])}</div>
@@ -208,12 +210,15 @@ export function configure({bounds,maxCalls}) {
     const rounds=validIterations?`${iterationNote}最多 ${max} 轮有效迭代。`:
       `有效迭代上限请输入 1–${iterationLimit} 的整数。`
     const solve=Number(field('solverSeconds')?.value)
+    const warning=reservation(s.seconds,solve,true)
     const details=[
       usablePatience(s,max)?`连续 ${s.patience} 轮有效迭代未改善即停。`:
         s.patience>0?'当前上限内不会触发连续未改善早停。':'',
-      reservation(s.seconds,solve)||(s.seconds>0?(el.dataset?.qualitySearch!=null?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
+      warning||(s.seconds>0?(el.dataset?.qualitySearch!=null?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
     ]
     const modeNotice=projectModes.get(el)?.notice??''
+    hint.hidden=el.dataset?.qualitySearch!=null && valid && validIterations && !explicit &&
+      cap===s.iterations && !warning && !modeNotice && !s.patience
     hint.textContent=(valid ? rounds+details.join('') :
       '调用上限请输入 1–'+capLimit+' 的整数')+modeNotice
     field('preview').textContent = [`${s.islands||'—'} 岛`, `种群 ${s.population||'—'}`,

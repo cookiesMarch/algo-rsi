@@ -38,14 +38,15 @@ def test_both_previews_stop_before_authorization():
     render(r"""
         for(const [view,input,action] of [[files,single,'confirm'],[project,repo,'start']]){
           const page=view.planPage(input)
-          assert.match(page,/预检通过/)
+          if(view===files) assert.match(page,/预检通过/)
+          else assert.doesNotMatch(page,/预检通过/)
           assert.match(page,/基线报告/)
           assert.match(page,/可行性未验证/)
-          assert.match(page,/data-act="edit"/)
+          if(view===files) assert.match(page,/data-act="edit"/)
           assert.ok(page.includes('data-act="'+action+'"'))
           assert.doesNotMatch(page,/undefined/)
           if(view===files) assert.doesNotMatch(page,/data-act="start"/)
-          else assert.match(page,/data-act="start" disabled/)
+          else assert.doesNotMatch(page,/data-act="edit"|id="consent"|data-act="start" disabled/)
           assert.match(view.planPage(input,true),/disabled/)
           const dialog=view.confirmation(input)
           assert.match(dialog,/4 次/)
@@ -66,14 +67,14 @@ def test_diagnostic_baseline_never_authorizes_failed_or_stale_selftests():
           const page=project.planPage(plan)
           assert.match(page,/基线报告/)
           assert.match(page,/评测器自测 · 待处理/)
-          assert.match(page,/id="consent" disabled/)
+          assert.match(page,/data-act="start" disabled/)
           assert.equal(authorized(plan),false)
           assert.throws(()=>authorization(plan),/评测器自测/)
           if(status==='failed') assert.match(page,/预期 70 · 实际 7/)
           else assert.doesNotMatch(page,/预期 70 · 实际 7/)
         }
         assert.match(project.planPage({...repo,selftestGate:{blocked:false,status:'passed'}}),
-          /评测器自测 · 通过[\s\S]*id="consent">/)
+          /评测器自测 · 通过[\s\S]*data-act="start">/)
     """)
 
 

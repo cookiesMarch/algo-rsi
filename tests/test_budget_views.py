@@ -162,6 +162,9 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         const operator=nodes['#target-operator']={textContent:''}
         nodes['#limit'].value=2
         configure(search)
+        const [basic,advanced]=nodes['#strategy'].innerHTML.split('id="advanced"')
+        assert.doesNotMatch(basic,/solverSeconds/)
+        assert.match(advanced,/单次求解时限.*id="solverSeconds"/)
         events['strategy:project']({detail:{settings:{objective:'totalDistance',limit:2000,maxCalls:2000,
           maxIterations:600,strategy:{...search.presets.standard,iterations:80,seconds:3600,patience:12}}}})
         assert.equal(nodes['#limit'].max,2000)

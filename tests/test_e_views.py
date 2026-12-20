@@ -74,7 +74,7 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
     assert.doesNotMatch(old,/只验证时间窗变化/)
     const missing=planPage({...base,promptPreview:null})
     assert.match(missing,/缺少首轮发送预览/)
-    assert.match(missing,/id="consent" disabled/)
+    assert.match(missing,/data-act="start" disabled/)
     """)
 
 

@@ -2,7 +2,7 @@ import {businessGuards,h,metricLabels as labels,metricName} from './ui.js'
 import {showIntake} from './assistant.js'
 
 const action=(key,text,cls='secondary')=>`<button type="button" class="${cls}" data-intake="${h(key)}">${h(text)}</button>`
-const titles={entry:'求解入口',evaluator:'评测器',development:'开发集',test:'独立测试集',direction:'优化方向',
+const titles={entry:'求解器入口',evaluator:'评测器',development:'评测集',test:'测试集',direction:'优化方向',
   scope:'修改范围',dependencies:'项目依赖',description:'问题描述',goal:'优化目标'}
 
 // Only read the exact offending local file, never a sample from a dataset.
@@ -77,7 +77,7 @@ const questions={
   direction:'目标函数值需要最大化还是最小化？',evaluator:'怎样计算目标函数值？',
   constraints:'哪些输出必须判为无效？',goal:'这次希望改善什么？',
   description:'需要求解什么问题？',scope:'允许修改哪部分代码？',
-  dependencies:'是否已满足项目的运行依赖？',test:'要用哪份独立测试集？',
+  dependencies:'是否已满足项目的运行依赖？',test:'要用哪份测试集？',
 }
 const clip=(value,limit=160)=>{
   const text=(value??'').replace(/\s+/g,' ').trim()

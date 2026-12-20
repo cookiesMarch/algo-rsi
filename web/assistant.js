@@ -51,7 +51,7 @@ export function scalarPlan({cases,fields},{kind,lower,upper,target}) {
   const integer=kind==='integer'
   const outputs=cases.map((row,index)=>{
     const low=integer?Math.ceil(row[lower]):row[lower], high=integer?Math.floor(row[upper]):row[upper]
-    if (low>high) throw Error(`开发集第 ${index+1} 例没有满足上下界的${integer?'整数':'数值'}`)
+    if (low>high) throw Error(`评测集第 ${index+1} 例没有满足上下界的${integer?'整数':'数值'}`)
     return low
   })
   const score=outputs.reduce((total,output,i)=>total+Math.abs(output-cases[i][target]),0)
@@ -97,7 +97,7 @@ async function request(path,body) {
 }
 
 export function uploadDraft({algorithm,data,testData,evaluator},settings) {
-  if (!algorithm?.text || !data?.text) throw Error('请先选择算法代码和开发集。助手可以生成评测函数。')
+  if (!algorithm?.text || !data?.text) throw Error('请先选择算法代码和评测集。助手可以生成评测函数。')
   const development='dev.'+data.format, test=testData?'test.'+testData.format:''
   const files={'algorithm.py':algorithm.text,[development]:data.text}
   if (test) files[test]=testData.text
@@ -128,7 +128,7 @@ const localActions=()=>button('apply','确认回填')+button('trial','确认并�
 function overview({config,strategy,limit,baseline,seconds},data) {
   const info=[
     line('评测',config.evaluator || '待定义'),
-    line('开发集',config.development+(data?.count?' · '+data.count+' 例':'')),
+    line('评测集',config.development+(data?.count?' · '+data.count+' 例':'')),
     strategy && line('搜索总时限',strategy.seconds?strategy.seconds+' 秒':'不限'),
     limit && line('调用上限',limit+' 次'),
     seconds && line('单次求解',seconds+' 秒'),
@@ -139,7 +139,7 @@ function overview({config,strategy,limit,baseline,seconds},data) {
     config.constraints && line('硬约束',config.constraints),
     config.soft && line('软约束',config.soft),
     line('求解',config.entry),
-    config.test && line('独立测试集',config.test+' · 仅本机'),
+    config.test && line('测试集',config.test+' · 仅本机'),
     strategy?.iterations && line('迭代',strategy.iterations+' 轮'),
     strategy?.target!=null && line('达标分',(config.direction==='min'?'≤ ':'≥ ')+strategy.target),
     ...Object.entries(config.searchGuards??{}).map(([name,d])=>line('搜索',name+(d==='min'?' 不增加':' 不减少'))),
@@ -274,7 +274,7 @@ function definition() {
     (state.turn?`<details><summary>最近对话 · ${state.turn} 轮</summary>${conversation()}</details>`:
       state.designer?'':suggestions())+
     (state.scalarData?`<details><summary>数值输出快捷规则</summary>
-      <p>用开发集字段限定上下界，以逐例绝对误差和作为目标函数值。</p>${button('scalar','设置简易规则')}</details>`:'')+
+      <p>用评测集字段限定上下界，以逐例绝对误差和作为目标函数值。</p>${button('scalar','设置简易规则')}</details>`:'')+
     `<details id="assistant-definition-fields" ${missing&&!state.designer?'open':''}><summary>查看或修改实验定义</summary><div class="assistant-grid">
     ${fields.map(([key,label])=>`<label>${label}<textarea id="assistant-${key}" rows="2" maxlength="1000">${h(key==='soft'?state.soft:d[key])}</textarea></label>`).join('')}
     </div>
@@ -296,7 +296,7 @@ function scalarFields() {
     return `<label>${label}<select id="assistant-scalar-${key}">${option('','请选择',current[key]??guess??'')}
       ${fields.map(field=>option(field,field,current[key]??guess)).join('')}</select></label>`
   }
-  return [`<p>开发集含 ${cases.length} 例，以下只列出每例都有的有限数值字段。</p>
+  return [`<p>评测集含 ${cases.length} 例，以下只列出每例都有的有限数值字段。</p>
     <div class="assistant-scalars"><label>求解器输出 <select id="assistant-scalar-kind">
     ${option('number','有限数值',current.kind??'number')}${option('integer','整数',current.kind??'number')}</select></label>
     ${select('lower','下界字段',['lo','lower','min','lower_bound'])}
@@ -398,7 +398,7 @@ function changes() {
 function preview() {
   const provider=state.pending.provider==='qoder'?'Qoder':'Codex'
   return [`<b>本轮将发送给 ${provider} 的内容</b>${state.pending.model?'<small>'+h(state.pending.model)+'</small>':''}
-    <small>请检查选中代码与数据是否含敏感信息。独立测试集仅在本机使用。</small>
+    <small>请检查选中代码与数据是否含敏感信息。测试集仅在本机使用。</small>
     <pre id="assistant-payload" tabindex="0">${h(JSON.stringify(state.pending.payload,null,2))}</pre>
     ${check('id="assistant-consent"','已核对内容，同意本次发送并调用 '+provider+' 1 次')}`,
     button('back','返回修改')+button('send',state.pending.body.mode==='chat'?'发送消息':'发送并生成','primary',true)]

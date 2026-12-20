@@ -16,7 +16,7 @@ def test_compact_preflight_live_progress_and_delivery():
           preflight:{durationMs:9},baseline,limit:4,strategy:{iterations:4,seconds:120,islands:1,archive:3},
           promptPreview:'approved prompt',preview:{'solver.py#solve':'approved code'}}
         const preflight=planPage(plan)
-        assert.match(preflight,/基线得分<\/small><strong>7/)
+        assert.match(preflight,/目标函数值<\/small><strong>7/)
         assert.match(preflight,/<details class="baseline-evidence">/)
         assert.match(preflight,/<details class="launch-preview">[\s\S]*approved prompt[\s\S]*approved code/)
         const grant=confirmation(plan)

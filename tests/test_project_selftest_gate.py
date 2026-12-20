@@ -75,6 +75,26 @@ def start(app, planned):
     )
 
 
+def test_plan_and_selftest_share_evidence_after_renaming(tmp_path):
+    app = workspace(tmp_path)
+    inputs = inspect(app)
+    examples = [POSITIVE, NEGATIVE]
+    assert selftest(app, inputs, *examples)["status"] == "passed"
+    renamed = inputs | {"config": inputs["config"] | {"title": "别的实验名称"}}
+    assert plan(app, renamed, examples=examples)["selftestGate"]["status"] == "passed"
+
+    for field, value in (
+        ("description", "修改评测定义"),
+        ("targets", ["solver.py#module"]),
+        ("searchGuards", {"distance": "min"}),
+    ):
+        config = renamed["config"] | {field: value}
+        binding = app.projects.selftests.binding(inputs["snapshot"], renamed["config"])
+        assert app.projects.selftests.binding(inputs["snapshot"], config) != binding
+    assert plan(app, renamed, examples=[FAIL, NEGATIVE])["selftestGate"]["blocked"]
+    app.close()
+
+
 def test_failed_existing_judge_test_blocks_even_with_valid_baseline(tmp_path):
     app = workspace(tmp_path)
     inputs = inspect(app)

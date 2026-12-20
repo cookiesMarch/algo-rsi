@@ -11,7 +11,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   const proof=baseline?setup:record.inputs && !record.config ? artifact : null
   const badge=(label,tone='neutral')=>'<span class="badge '+tone+'">'+h(label)+'</span>'
   const verified=(passed,note,extra={})=>({
-    badge:badge(passed?'可行解':'不可行解',passed?'ok':'failed'),
+    passed,badge:badge(passed?'可行解':'不可行解',passed?'ok':'failed'),
     detail:checkDetails({...extra,note},passed?'passed':'failed')
   })
   const host=record.developmentChecks?.[id]
@@ -72,7 +72,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
       checked && artifact.passed && evaluation.valid===true && !evaluation.searchGuard) {
     const names=Array.isArray(artifact.checks)?artifact.checks.filter(v=>typeof v==='string'):[]
     const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')+'以上为评测器报告，未单独复核。'
-    return {badge:'',detail:checkDetails({note},'reported')}
+    return {passed:true,badge:'',detail:checkDetails({note},'reported')}
   }
   const label=status==='waived'?'无需检查 · 已确认':status==='missing'?'未配置检查 · 可行性未验证':'可行性未验证'
   const declared=proof?.kind==='declared'||(!baseline && record.config && checked)
@@ -163,7 +163,7 @@ export function candidateCheck(record,row) {
     (elapsed(b?.elapsed)?'<small>解首次出现于 '+h(elapsed(b.elapsed))+'</small>':'')+'</div>'
 }
 
-export function baselineReport(record,open=false,detail='',solution='') {
+export function baselineReport(record,open=false,detail='',solution='',live=null) {
   const {preflight,baseline,config,count,experiment}=record
   const params=record.inputs??record
   const bench=record.trustedBenchmark===true ? baseline.artifacts?.benchmark : null
@@ -191,12 +191,7 @@ export function baselineReport(record,open=false,detail='',solution='') {
   const score=objective.fmt(objective.read({evaluation:baseline}))
   const direction=objective.direction==='min'?'越低越好':objective.direction==='max'?'越高越好':''
   const runStatus=ran?'<span class="ok">'+runLabel+'</span>':''
-  return `<details class="preflight"${open?' open':''}><summary>基线报告 · P00</summary>
-    <div class="baseline-overview"><div><small>${h(scoreLabel)}</small><strong>${h(score)}</strong><small>${direction}</small></div>
-    <div>${runStatus}${check.badge}${!ran&&baseline.valid===false?'<p class="warn">基线评测未通过。</p>':''}</div></div>
-    ${!ran&&baseline.valid===false&&baseline.feedback?`<p class="warn">${h(baseline.feedback)}</p>`:''}
-    ${solution}${check.detail}
-    <details class="baseline-evidence"><summary>运行环境与评测明细</summary>${status}${facts([
+  const evidence=`${status}${facts([
       ['实例',instance],
       ['距 BKS（%）',packing?packingGap(record,baseline):null],
       ['预检总耗时',time],
@@ -210,7 +205,28 @@ export function baselineReport(record,open=false,detail='',solution='') {
       ['达标即停',params.strategy?.target],['固定对照',bench?.target],
       ['搜索种子',params.strategy?.seed],
       [record.mode==='offline'?'受控提案':'调用上限',params.limit!=null?params.limit+' 次':null],
-    ])}${detail}</details></details>`
+    ])}${detail}`
+  if (live) {
+    const goal=problemPresentation(record).goal.trim().replace(/。$/,'')
+    const businessName=record.business?.goal?.match(/^最[大小]化([^，。；]{1,32})。?$/)?.[1]
+    const label=objective.metric?objective.label:studyScoreLabel(record.study,businessName||'目标函数值')
+    const passed=ran && !live.issue && (check.passed || preflight.feasibility?.status==='waived')
+    return `<section class="baseline-result" aria-label="基线报告 · P00">
+      <h1>目标：${h(goal||label)}</h1>
+      ${passed?'<span class="ok">'+icon('check')+'预检通过</span>':!live.issue?check.badge:''}
+      <div class="baseline-value"><small>原版 · ${h(label)}</small><strong>${h(score)}</strong></div>
+      ${solution}
+      <details class="baseline-evidence"><summary>评测详情</summary>
+        ${passed||live.issue?check.badge:''}${check.detail}${live.details}${evidence}
+      </details>
+    </section>`
+  }
+  return `<details class="preflight"${open?' open':''}><summary>基线报告 · P00</summary>
+    <div class="baseline-overview"><div><small>${h(scoreLabel)}</small><strong>${h(score)}</strong><small>${direction}</small></div>
+    <div>${runStatus}${check.badge}${!ran&&baseline.valid===false?'<p class="warn">基线评测未通过。</p>':''}</div></div>
+    ${!ran&&baseline.valid===false&&baseline.feedback?`<p class="warn">${h(baseline.feedback)}</p>`:''}
+    ${solution}${check.detail}
+    <details class="baseline-evidence"><summary>运行环境与评测明细</summary>${evidence}</details></details>`
 }
 
 export function rules(config,plan) {
@@ -369,6 +385,11 @@ export function launchIssue(plan,busy=false) {
   if (plan.selftestGate?.status==='restricted') return '旧版仅支持本地预检'
   if (plan.selftestGate?.blocked) return '自测通过后才能启动'
   if (!plan.baseline?.valid || !Number.isFinite(plan.baseline.score)) return '请先通过基线评测'
+  const b=plan.baseline
+  if (b.searchGuard?.failures?.length || plan.developmentChecks?.P00?.passed===false ||
+      plan.preflight?.feasibility?.status==='failed' || b.artifacts?.feasibility?.passed===false ||
+      (plan.study && b.artifacts?.instances?.some(c=>c.valid===false)))
+    return '基线未通过业务约束检查，请查看评测详情。'
   if (missingProposalPreview(plan) || typeof plan.promptPreview!=='string' || !plan.promptPreview.trim())
     return '缺少首轮发送预览，请重新预检。'
   if (!Object.keys(plan.preview??{}).length ||
@@ -379,8 +400,7 @@ export function launchIssue(plan,busy=false) {
   return ''
 }
 
-function launchPanel(plan,busy) {
-  const issue=launchIssue(plan,busy)
+function launchPreview(plan) {
   const provider={codex:'Codex',qoder:'Qoder'}[plan.provider]??'供应商待确认'
   const seconds=plan.strategy?.seconds
   const duration=seconds===0?'不限':seconds && seconds%60===0?seconds/60+' 分钟':seconds?seconds+' 秒':'待确认'
@@ -388,43 +408,36 @@ function launchPanel(plan,busy) {
   const feedback=plan.study?.algorithmMode==='full'?
     '可包含匿名分例指标、约束余量、求解耗时、收敛轨迹与失败原因。':
     '可包含开发分、约束余量、求解耗时和失败原因。'
-  return `<section class="launch-panel" aria-labelledby="launch-title">
-    <h2 id="launch-title">开始进化</h2>
-    <p class="launch-budget"><b>${h(provider)}</b> · 搜索上限 ${h(duration)} · 最多请求 ${h(plan.limit??'—')} 次（失败计次）</p>
-    <p>发送授权代码、必要接口和开发反馈。原始数据、独立测试集和评测器留在本机。</p>
-    <details class="launch-preview"><summary>查看发送内容</summary>
+  return `<details class="launch-preview"><summary>查看发送内容</summary>
+      <p><b>${h(provider)}</b> · 搜索上限 ${h(duration)} · 最多请求 ${h(plan.limit??'—')} 次（失败计次）</p>
       <p>请确认代码和反馈不含敏感信息。后续请求可引用本次实验的授权改动、假设和评测摘要${Number.isInteger(references)?'，每次最多参考 '+references+' 个版本':''}。${feedback}</p>
       ${plan.promptPreview?`<h3>首轮发送预览</h3><pre>${h(plan.promptPreview)}</pre>`:''}
       <h3>可修改代码</h3>${selection(plan)}
       ${proposalPreview(plan)}
-    </details>
-    ${issue?`<p class="warn" role="alert">${h(issue)}</p>`:''}
-    <label class="consent"><input type="checkbox" autocomplete="off" id="consent"${issue?' disabled':''}>
-      <span>我已核对发送范围及预算，授权使用模型额度。</span></label>
-    <div class="actions">
-      <button type="button" class="secondary" data-act="edit">修改实验定义</button>
-      <button type="button" class="primary" data-act="start" disabled>启动进化</button>
-    </div>
-  </section>`
+    </details>`
 }
 
-export function prepared(plan, busy, detail, solution) {
-  const config=plan.config
+export function prepared(plan,busy,detail='',solution='') {
+  const {config}=plan
   const params=plan.inputs??plan
-  const guards=config?businessGuards(config,plan):''
-  const warning=!isNativeStudy(plan.study) && (plan.config?.test || plan.testCount) && (params.limit<2 || params.strategy?.iterations<2)
+  const warning=!isNativeStudy(plan.study) && (config?.test || plan.testCount) && (params.limit<2 || params.strategy?.iterations<2)
+    ?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''
   const blocked=plan.selftestGate?.blocked===true
-  const edit='<button type="button" class="secondary" data-act="edit">修改输入</button>'
-  return `<section class="plan-page">
-    <div class="heading"><h1>预检与基线</h1>${config?'':edit}</div>
-    ${selftestSummary(plan)}${baselineReport(plan,true,detail,solution)}
-    ${blocked&&problemPresentation(plan).constraints?definitionSummary(plan):''}
-    ${guards?`<details class="preflight-scope"><summary>业务规则</summary>${guards}</details>`:''}
-    ${config?.test && plan.holdoutReuse?.count?holdoutReuse(plan):''}
-    ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
-    ${config?launchPanel(plan,busy):`<section class="authorization">
+  if (!config) return `<section class="plan-page">
+    <div class="heading"><h1>预检与基线</h1><button type="button" class="secondary" data-act="edit">修改输入</button></div>
+    ${selftestSummary(plan)}${baselineReport(plan,true,detail,solution)}${warning}
+    <section class="authorization">
       <button type="button" class="primary" data-act="confirm" ${busy||blocked?'disabled':''}>${busy?'已有实验运行中':'核对并启动进化'}</button>
-    </section>`}
+    </section>
+  </section>`
+  const issue=launchIssue(plan,busy)
+  const details=(blocked?'':selftestSummary(plan))+businessGuards(config,plan)+launchPreview(plan)
+  return `<section class="plan-page">
+    ${baselineReport(plan,true,detail,solution,{issue,details})}
+    ${config.test && plan.holdoutReuse?.count?holdoutReuse(plan):''}${warning}
+    ${blocked?selftestSummary(plan):''}
+    ${issue?`<p role="alert" class="warn">${h(issue)}${busy?'':' 请返回「实验定义」核对并修正。'}</p>`:''}
+    <div class="plan-start"><button type="button" class="primary" data-act="start"${issue?' disabled':''}>开始进化</button></div>
   </section>`
 }
 

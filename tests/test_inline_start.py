@@ -25,33 +25,37 @@ def test_bound_inline_consent():
         selftestGate:{blocked:false,status:'passed'}}
       const html=prepared(p,false)
       for(const text of [limit===5?'Qoder':'Codex','90 秒',limit+' 次','查看发送内容',
-        '&lt;request&gt;','&lt;editable&gt;','&lt;read&gt;','失败计次','修改实验定义'])assert.ok(html.includes(text),text)
+        '&lt;request&gt;','&lt;editable&gt;','&lt;read&gt;','失败计次'])assert.ok(html.includes(text),text)
       assert.doesNotMatch(html,/<dialog|confirm-limit|<request>|<editable>|<read>|\schecked[ >]/)
-      assert.match(html,/data-act="start" disabled/)
-      const input={checked:false,disabled:false},button={disabled:true}
-      global.document={getElementById:()=>input,querySelector:()=>button}
+      assert.doesNotMatch(html,/修改实验定义|id="consent"|越高越好|越低越好/)
+      assert.equal(html.match(/data-act="start"/g).length,1)
+      assert.match(html,/data-act="start">开始进化/)
+      const pending=prepared({...p,preflight:{durationMs:30,feasibility:{version:1,status:'review'}}},false)
+      assert.doesNotMatch(pending,/预检通过/)
+      assert.match(pending,/可行性未验证/)
+      const button={disabled:false}
+      const click={type:'click',isTrusted:true,target:button}
+      global.document={querySelector:()=>button}
       bindLaunch(p)
-      assert.throws(()=>grant(p))
-      input.disabled=false;bindLaunch(p)
-      input.checked=true
       assert.equal(authorized(p),false)
-      input.onchange()
-      assert.equal(button.disabled,false)
-      assert.deepEqual(grant(p),{ticket:'t',confirm:'k',consent:true,confirmProvider:p.provider,
+      assert.equal(authorized(p,{...click,isTrusted:false}),false)
+      assert.equal(authorized(p,{...click,target:{}}),false)
+      assert.deepEqual(grant(p,click),{ticket:'t',confirm:'k',consent:true,confirmProvider:p.provider,
         ...(limit>4?{confirmLimit:limit}:{})})
-      assert.throws(()=>grant(p))
+      assert.throws(()=>grant(p,click))
       for(const patch of [{limit:9},{provider:'other'},{promptPreview:'other'},{strategy:{seconds:10}},
           {token:'new'},{selftestGate:{blocked:true}},{preview:{x:'changed'}}]){
         const q={...p}
-        input.disabled=false;bindLaunch(q);input.checked=true;input.onchange()
+        button.disabled=false;bindLaunch(q);assert.equal(authorized(q,click),true)
         Object.assign(q,patch)
-        assert.throws(()=>grant(q))
+        assert.throws(()=>grant(q,click))
       }
       for(const patch of [{promptPreview:' '},{ticket:null},{preview:{}},{baseline:{valid:false}},
-          {selftestGate:{blocked:true,status:'failed'}}]){
-        assert.match(prepared({...p,...patch},false),/id="consent" disabled/)
+          {selftestGate:{blocked:true,status:'failed'}},{developmentChecks:{P00:{passed:false}}},
+          {preflight:{feasibility:{status:'failed'}}}]){
+        assert.match(prepared({...p,...patch},false),/data-act="start" disabled/)
       }
-      assert.match(prepared(p,true),/id="consent" disabled/)
+      assert.match(prepared(p,true),/data-act="start" disabled/)
     }
     """,
         text=True,

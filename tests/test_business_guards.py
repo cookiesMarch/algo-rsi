@@ -33,10 +33,13 @@ def render(script):
 def test_same_rule_before_and_after_preflight():
     render("""
         const html=businessGuards(full,meta)
+        const mapping=businessGuards(full,meta,{mappingOnly:true})
+        assert.equal(visible(mapping),'')
+        assert.match(mapping,/保护指标映射/)
         assert.equal(guardGroups(full,meta).length,1)
         assert.match(visible(html),/搜索与独立复评均要求逐例车次不得超过原始算法/)
         assert.match(visible(html),/6 例/)
-        assert.match(visible(html),/开发集.*独立测试集/)
+        assert.match(visible(html),/评测集.*测试集/)
         for(const name of names) assert.ok(html.includes('<code>'+name+'</code>'))
         assert.match(html,/评测器/)
         assert.ok(rules(full,meta).includes(html))
@@ -77,6 +80,7 @@ def test_only_holdout_and_no_holdout():
           assert.match(text,/搜索阶段不限制/)
           const noTest={...cfg,test:''}
           assert.match(visible(businessGuards(noTest,meta)),/未生效/)
+          assert.match(visible(businessGuards(noTest,meta,{mappingOnly:true})),/未生效/)
           assert.doesNotMatch(visible(businessGuards(noTest,meta)),/仅独立复评生效/)
         }
     """)

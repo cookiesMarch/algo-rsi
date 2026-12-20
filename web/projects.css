@@ -51,22 +51,23 @@ a.secondary:hover { background:var(--wash) }
 #trusted { margin:0 5px 0 0; vertical-align:-2px }
 #studio.baseline { grid-template-columns:minmax(0,1fr) }
 #studio.baseline aside,body:has(#studio.baseline) #copilot-toggle { display:none }
-#studio .launch-panel {
-  margin-block:24px; padding:18px 20px; border:1px solid var(--line); border-radius:12px;
-  background:var(--paper); overflow-wrap:anywhere;
-}
-.launch-panel h2 { margin:0; font-size:18px }
-.launch-panel p { margin:8px 0; line-height:1.6; color:var(--muted); font-size:14px }
-.launch-panel .launch-budget { color:var(--ink); font-size:15px; font-variant-numeric:tabular-nums }
-.launch-panel .warn { color:#894300 }
-.launch-panel .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; margin-top:18px }
-.launch-panel .consent { align-items:center }
-.launch-panel .launch-preview { margin:12px 0; font-size:14px }
+#send-scope { margin:16px 0 0; font-size:14px; line-height:1.6; overflow-wrap:anywhere }
+#send-scope p { margin:6px 0 }
+#send-scope details, .launch-preview { color:var(--muted); font-size:14px }
+.launch-preview { margin:12px 0; overflow-wrap:anywhere }
 .launch-preview pre { white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere }
 .launch-preview h3 { font-size:14px; margin:12px 0 6px }
+#studio .baseline-result h1 { margin:12px 0; font-size:clamp(19px,3vw,26px); text-wrap:balance; overflow-wrap:anywhere }
+#studio .baseline-result .version-solution { justify-content:center; padding:16px; gap:24px 48px }
+.baseline-result .version-solution svg { max-width:300px }
+#studio .baseline-result .version-solution figcaption { background:none; border:none; padding:0 }
+.baseline-result .ok { display:inline-flex; align-items:center; gap:6px }
+.baseline-value { margin-block:20px 12px; display:grid; gap:4px; color:var(--muted) }
+.baseline-value strong { color:var(--ink); font-size:30px; font-variant-numeric:tabular-nums }
+.baseline-routes > details { padding:10px 0; border-bottom:1px solid var(--line) }
+.plan-start { display:flex; justify-content:flex-end; margin:22px 0 }
 @media(max-width:540px) {
-  #studio .launch-panel { padding:14px }
-  .launch-panel .actions button { flex:1; white-space:nowrap }
+  .plan-start button { flex:1 }
 }
 #summary { max-height:52dvh }
 #summary h2 { font-size:15px; margin:16px 0 4px }
@@ -150,7 +151,10 @@ body:has(#assistant:not([hidden]) .intake) #review-import { display:none }
 #import-location { padding:var(--gap); overflow:hidden }
 #import-location pre { overflow:auto; padding:12px; background:var(--wash); line-height:1.8 }
 #import-location mark { background:#ffe0d1 }
-#run-settings #solve-settings:not([hidden]) { display:block; margin:10px 0 }
+#source-options summary { padding-top:2px }
+#dataset-options:empty { display:none }
+#source-options .settings { padding-bottom:12px }
+#advanced #solve-settings:not([hidden]) { display:block; margin:10px 0 }
 #local-intent button { padding:8px; margin:4px 3px 0 0; font-size:13px }
 #local-intent textarea { width:100%; margin-bottom:9px }
 #local-intent select { margin-block:5px; max-width:100% }

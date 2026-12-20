@@ -266,6 +266,15 @@ function routeList(record,dataset,version,instance) {
       <ol>${routes.map(route=>`<li>${h(route.join(' → '))}</li>`).join('')}</ol></details>`
 }
 
+export function baselineRoutes(plan) {
+  const rows=instances(plan.baseline).filter(c=>c.valid && Array.isArray(c.routes) && c.routes.length)
+  if (!rows.length) return ''
+  return `<div class="baseline-routes">${rows.map(c=>`<details>
+    <summary>${h(c.name)} · ${value(c.vehicles)} 车 · 距离 ${value(c.distance)}</summary>
+    ${routeList({id:'baseline'},'development','P00',c)}
+  </details>`).join('')}</div>`
+}
+
 export function studyResults(record,rows,chosen,state={}) {
   if (!record.study) return ''
   const opened=record.frozen && instances(record.testReport?.baseline).length>0

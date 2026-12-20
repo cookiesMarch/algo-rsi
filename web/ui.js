@@ -76,7 +76,7 @@ export function guardGroups(config,meta={}) {
   return [...groups.values()]
 }
 
-const stages={both:'搜索与独立复评',search:'仅搜索',test:'仅独立复评',inactive:'未选择独立测试集，复评保护未生效'}
+const stages={both:'搜索与独立复评',search:'仅搜索',test:'仅独立复评',inactive:'未选择测试集，复评保护未生效'}
 const limit=mode=>mode==='min'?'不增加':mode==='max'?'不减少':'方向待确认'
 
 function guardText({scope,label,count,stage,direction,items}) {
@@ -90,14 +90,14 @@ function guardText({scope,label,count,stage,direction,items}) {
   return prefix+subject+label+rule+(all?'（共 '+count+' 例）':'')
 }
 
-export function businessGuards(config,meta) {
+export function businessGuards(config,meta,{mappingOnly=false}={}) {
   const groups=guardGroups(config,meta)
   if (!groups.length) return ''
   const has=stage=>groups.some(g=>g.stage===stage)
   const search=has('search')||has('both'), test=has('test')||has('both')
-  const note=search&&test?'搜索对比开发集原版，独立复评对比独立测试集原版。':
-    test?'搜索阶段不限制这些指标，复评对比独立测试集原版。':
-    search?'搜索对比开发集原版。':''
+  const note=search&&test?'搜索对比评测集原版，独立复评对比测试集原版。':
+    test?'搜索阶段不限制这些指标，复评对比测试集原版。':
+    search?'搜索对比评测集原版。':''
   const pending=[...new Set(groups.filter(g=>g.scope==='unknown').map(g=>g.items[0].key))]
   const lines=groups.flatMap(g=>g.items.map(item=>{
     const name=g.scope==='unknown'?'业务名待确认':h(g.label)
@@ -105,7 +105,8 @@ export function businessGuards(config,meta) {
     const source=item.source?' · '+h(item.source):''
     return `<li><code>${h(item.key)}</code> · ${name}${instance} · ${stages[g.stage]} · ${limit(g.direction)} (${h(g.direction)})${source}</li>`
   }))
+  const mapping='<details><summary>保护指标映射</summary><ul>'+lines.join('')+'</ul></details>'
+  if (mappingOnly && !pending.length && !has('inactive')) return mapping
   return '<p>'+h(groups.map(guardText).join('；'))+'。'+note+
-    (pending.length?(pending.length===groups.length?'业务名称待确认。':'业务名称待确认 · '+h(pending.join('、'))+'。'):'')+'</p>'+
-    '<details><summary>保护指标映射</summary><ul>'+lines.join('')+'</ul></details>'
+    (pending.length?(pending.length===groups.length?'业务名称待确认。':'业务名称待确认 · '+h(pending.join('、'))+'。'):'')+'</p>'+mapping
 }

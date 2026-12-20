@@ -7,7 +7,7 @@ import {delivery,diff,evolution,number,singleDataset,statuses,stopReason} from '
 import {elitePanel, phasedSearch, summary as searchSettings} from './strategy.js'
 import {nodeState, score} from './lineage.js'
 import {projectExamples} from './gallery.js'
-import {studySummary,studyResults,studyBaseline,stageTrail,studyScoreLabel,meanGainPct,parentVehicleChanges,stabilityReview} from './gh-results.js'
+import {studySummary,studyResults,studyBaseline,baselineRoutes,stageTrail,studyScoreLabel,meanGainPct,parentVehicleChanges,stabilityReview} from './gh-results.js'
 
 export {replayFor} from './gallery.js'
 
@@ -118,7 +118,7 @@ export function guard(name='',mode='',search='') {
 function info(evaluation) {
   if (!evaluation) return ''
   return (evaluation.feedback?`<p class="detail-copy">评测反馈　${h(evaluation.feedback)}</p>`:'')+
-    (Object.keys(evaluation.artifacts??{}).length ? details('评测产物',evaluation.artifacts):'')
+    (Object.keys(evaluation.artifacts??{}).length ? details('评测明细',evaluation.artifacts):'')
 }
 
 function comparison(before,after,previous,current,study,record) {
@@ -147,7 +147,7 @@ export {confirmation} from './preflight.js'
 export function planPage(plan,busy=false) {
   const {baseline}=plan
   const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(baseline)
-  const solution=versionSolution(plan,{id:'P00',evaluation:baseline})
+  const solution=plan.study?baselineRoutes(plan):versionSolution(plan,{id:'P00',evaluation:baseline})
   return prepared(plan,busy,detail,solution)
 }
 

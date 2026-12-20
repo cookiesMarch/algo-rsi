@@ -55,10 +55,10 @@ def test_designer_first_preview_and_existing_judge_path(tmp_path):
           selftestGate:{blocked:true,status:'failed'}
         }
         const preflight=prepared(plan,false)
-        assert.match(preflight,/class="plan-definition" open/)
-        assert.match(preflight,/容量不得超过 5/)
+        assert.doesNotMatch(preflight,/plan-definition|预检通过/)
+        assert.doesNotMatch(preflight,/容量不得超过 5/)
         assert.match(preflight,/搜索上限 30 秒 · 最多请求 2 次/)
-        assert.match(preflight,/自测通过后才能启动[\s\S]*id="consent" disabled/)
+        assert.match(preflight,/自测通过后才能启动[\s\S]*data-act="start" disabled/)
         assert.match(confirmation(plan),/容量不得超过 5/)
 
         const nodes=new Map()
@@ -161,7 +161,7 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         globalThis.location={search:'',pathname:'/projects'}
         globalThis.fetch=()=>new Promise(()=>{})
         globalThis.setInterval=()=>0
-        const {focusReviewField,initialTargets,readGuards,datasetSummary,dependencyNotice}=await import('./web/projects.js')
+        const {focusReviewField,initialTargets,readGuards,datasetOptions,needsSourceReview,dependencyNotice}=await import('./web/projects.js')
 
         const intake={environment:{dependencies:['p==1','q==2']}}
         assert.equal(dependencyNotice({}),'')
@@ -180,9 +180,23 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         const config={...inspected.config,test:'withheld.json',guards,searchGuards}
         const locked={config,nativeSearch:{developmentCount:9},
           get files(){throw Error('The summary must not read any data file')}}
-        assert.match(datasetSummary(locked,config),/dev.json · 9 个实例.*withheld.json/)
-        assert.doesNotMatch(datasetSummary({config},config),/个实例/)
-        assert.doesNotMatch(datasetSummary(locked,{...config,development:'other.json'}),/个实例/)
+        assert.deepEqual(datasetOptions(locked),{
+          development:[['dev.json','dev.json · 9 个实例']],test:[['withheld.json','withheld.json']]})
+        for(const lock of [{fixedSeconds:200},{reused:true},{bound:true}])
+          assert.deepEqual(datasetOptions({...lock,config:{development:'dev.json'}}),{
+            development:[['dev.json','dev.json']],test:[['','无']]})
+        const files=Object.fromEntries(['rsi.json','rsi-budget.json','rsi-checks.json','strategy.json',
+          'sources.json','solver.py','dev.json','more/data.csv','withheld.json'].map(name=>[name,'']))
+        const options=datasetOptions({config,files})
+        assert.deepEqual(options.development.map(([value])=>value),['','dev.json','more/data.csv','withheld.json'])
+        assert.deepEqual(options.test,[['','无'],...options.development.slice(1)])
+        assert.equal(needsSourceReview(locked,config),false)
+        assert.equal(needsSourceReview(locked,{...config,test:''}),false)
+        for (const patch of [{entry:''},{development:''},{development:config.test},{entry:'judge.py:solve'}])
+          assert.equal(needsSourceReview(locked,{...config,...patch}),true)
+        const issueMeta={config,intake:{issues:[{field:'development'}]}}
+        assert.equal(needsSourceReview(issueMeta,config),true)
+        assert.equal(needsSourceReview(issueMeta,{...config,development:'new.csv'}),false)
         assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
         assert.deepEqual(readGuards({config,fixedSeconds:200},true),{guards,searchGuards})
         const row=(input,search,test)=>({querySelector:key=>({

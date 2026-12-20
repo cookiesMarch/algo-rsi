@@ -56,23 +56,17 @@
               </details>
             </div>
             <div class="settings budgets" id="definition-rules">
-              <div id="business-guards" hidden></div>
-              <div id="dataset-summary"></div>
+              <label>评测器<select id="evaluator" required></select></label>
               <details id="source-options">
-                <summary>输入、求解入口和评测器</summary>
-                <div class="settings budgets" id="source-fields">
-                  <label>求解入口<select id="entry" required></select></label>
-                  <label>评测器<select id="evaluator" required></select></label>
-                  <div class="pair" id="source-data">
-                    <label>开发集<select id="development" required></select></label>
-                    <label>独立测试集（可选）<select id="test"></select></label>
-                  </div>
+                <summary>求解器与数据</summary>
+                <div class="settings budgets">
+                  <label>求解器入口<select id="entry" required></select></label>
+                  <label>评测集<select id="development" required></select></label>
+                  <label>测试集（可选）<select id="test"></select></label>
                   <div id="dataset-options"></div>
                 </div>
               </details>
-              <details id="run-settings" hidden><summary>运行条件</summary>
-                <small id="solve-settings" hidden>项目固定每次求解上限 <output id="solverSeconds"></output> 秒</small>
-              </details>
+              <div id="business-guards" hidden></div>
               <small id="waived-check" hidden>已确认无需检查，可在 AI 实验设计师中修改。</small>
               <small id="score-rule" role="status" hidden></small>
               <label id="score-choice" hidden>优化方向<select id="direction" aria-describedby="score-rule">
@@ -105,6 +99,16 @@
             </div>
             <div id="judge-tests"></div>
             <div id="strategy" data-quality-search></div>
+            <section id="send-scope">
+              <p>在预检页点击「开始进化」即授权向 <strong id="provider-limit"></strong>（失败计次）。仅发送授权代码、必要接口、任务要求和开发反馈。</p>
+              <details>
+                <summary>查看发送范围</summary>
+                <p>原始数据、评测器和独立测试集留在本机。</p>
+                <p id="send-targets"></p>
+                <p>请确认代码与说明不含敏感信息。后续请求可引用本次实验的修改、假设和开发评测摘要。</p>
+                <button type="button" class="link" id="preview-submit">预检并查看首轮发送内容</button>
+              </details>
+            </section>
           </fieldset>
           <div id="launch">
             <label class="trust"><input type="checkbox" id="trusted" autocomplete="off" required>我信任项目文件，允许在本机隔离运行。<span id="dependencies" hidden></span></label>
@@ -121,7 +125,7 @@
   </div>
   <dialog id="trust-review" aria-labelledby="trial-title">
     <h2 id="trial-title">在本机试跑</h2>
-    <p>将隔离运行本次选定的求解器和评测器，只使用开发集。请确认信任这些文件。</p>
+    <p>将隔离运行本次选定的求解器和评测器，只使用评测集。请确认信任这些文件。</p>
     <p id="trial-dependencies" hidden></p>
     <form method="dialog" class="actions"><button class="secondary">返回检查</button>
       <button type="button" class="primary" id="trust-trial">信任文件并预检</button></form>

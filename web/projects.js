@@ -1,6 +1,6 @@
 import {bindCatalog} from './gallery.js'
 import {reportProject,reportIssue,syncIntake,metricName,scoreRule,lockedExecution} from './intake.js'
-import {mountTests,offerTests,resetTests,selftestGateMessage,testExamples,testReport,testsRunning} from './selftest.js'
+import {mountTests,offerTests,resetTests,selftestGateMessage,testBeforePlan,testExamples,testReport,testsRunning} from './selftest.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
 import {businessGuards, h, icon, option} from './ui.js'
 import {sourceViewer,reuseNotice} from './frozen-source.js'
@@ -107,7 +107,7 @@ function notice(message) {
   timeout=setTimeout(()=>$('#notice').hidden=true,3200)
 }
 
-async function task(fn) {
+async function task(fn,...args) {
   if (state.busy) return
   state.busy=true
   error('')
@@ -115,9 +115,10 @@ async function task(fn) {
   const controls=[$('#source'),$('#folder'),$('fieldset'),$('#trusted'),$('#plan')]
   for (const el of controls) el.disabled=true
   try {
-    await fn()
+    await fn(...args)
   } catch (e) {
     if (fn===plan) {
+      if (/求解器?入口|评测集|测试集/.test(e.message)) $('#source-options').open=true
       if (/保护指标|指标名|guard/i.test(e.message) && !$('#guard-settings').hidden) openGuards()
       const mismatch=e.message.match(/评测器实际返回的(?:主分方向|优化方向)为 (min|max)，与实验定义冲突/)
       if (mismatch) e=new Error('优化方向冲突，评测器实际返回'+(mismatch[1]==='min'?'最小化':'最大化')+'。请核对实验定义与评测器。')
@@ -254,20 +255,48 @@ export function readGuards(meta,strict=false) {
   return {guards,searchGuards}
 }
 
-export function datasetSummary(meta,current) {
-  const count=meta.nativeSearch?.developmentCount
-  const scale=Number.isInteger(count) && count>0 && current.development===meta.config.development
-    ?` · ${count} 个实例`:''
-  const test=current.test?'独立测试集 '+current.test+'（冻结最佳后复评）':'未设独立测试集'
-  return '开发集 '+(current.development||'待选择')+scale+'　'+test
+const fixedSources=meta=>meta.reused || meta.bound || lockedExecution(meta)
+
+export function datasetOptions(meta) {
+  const {development,test}=meta.config
+  if (fixedSources(meta)) {
+    const count=meta.nativeSearch?.developmentCount
+    const scale=Number.isInteger(count) && count>0?' · '+count+' 个实例':''
+    return {
+      development:[[development||'',development?development+scale:'请选择']],
+      test:[[test||'',test||'无']],
+    }
+  }
+  const files=Object.keys(meta.files).filter(name=>
+    /\.(json|csv)$/i.test(name) && !/(^|\/)rsi(-checks|-budget)?\.json$/i.test(name) &&
+    (name===development || name===test || !/(^|\/)(strategy|sources)\.json$/i.test(name))
+  ).sort().map(name=>[name,name])
+  return {development:[['','请选择'],...files],test:[['','无'],...files]}
+}
+
+function showDatasets(meta) {
+  for (const [key,choices] of Object.entries(datasetOptions(meta)))
+    $('#'+key).innerHTML=choices.map(([value,label])=>option(value,label)).join('')
+}
+
+export function needsSourceReview(meta,current) {
+  const {entry,evaluator,development,test}=current
+  if (!entry || !development || development===test || entry.split(':')[0]===evaluator?.split(':')[0]) return true
+  const original=meta.inspectionConfig??meta.config
+  return !!meta.intake?.issues?.some(({field})=>
+    ['entry','development','test'].includes(field) && current[field]===original[field])
 }
 
 function syncReview() {
   if (!state.meta) return
   const current=formConfig()
+  if (needsSourceReview(state.meta,current)) $('#source-options').open=true
   syncVehicleRule(current)
   current.targets=[...state.selected]
   const seconds=$('#seconds').value
+  const provider={codex:'Codex',qoder:'Qoder'}[state.index?.provider]??'待核对的供应商'
+  $('#provider-limit').textContent=`${provider} 最多发起 ${$('#limit').value||'—'} 次请求`
+  $('#send-targets').textContent='可改范围 · '+(current.targets.join('、')||'尚未选择')
   const summary=[
     seconds>0?'搜索总时限 '+seconds+' 秒':'搜索总时长不限',
     '调用上限 '+$('#limit').value+' 次',
@@ -275,7 +304,7 @@ function syncReview() {
   const meta=state.meta
   Object.assign(current,readGuards(meta))
   const rules=$('#business-guards')
-  const markup=businessGuards(current,meta)
+  const markup=businessGuards(current,meta,{mappingOnly:true})
   if (rules.dataset.rendered!==markup) {
     rules.innerHTML=markup
     rules.dataset.rendered=markup
@@ -285,7 +314,6 @@ function syncReview() {
   const note=$('#fixed-rule-note')
   note.hidden=!conflict
   note.textContent=conflict
-  $('#dataset-summary').textContent=datasetSummary(meta,current)
   if ($('#intake-summary')) syncIntake(meta,current,summary.join(' · '))
 }
 
@@ -319,7 +347,7 @@ function setGuard(metric,mode,stage) {
 function useIntent(stage) {
   const status=$('#intent-status')
   if(stage!=='search' && !$('#test').value) {
-    status.textContent='请先选择独立测试集，或仅限制搜索。'
+    status.textContent='请先选择测试集，或仅限制搜索。'
     return
   }
   const metric=$('#intent-metric').value, mode=$('#intent-mode').value
@@ -463,26 +491,26 @@ function setup(meta,{skipped,editing=false}={}) {
   const {config,files}=meta
   meta.inspectionConfig??=config
   const names=Object.keys(files).sort()
-  const data=meta.reused?[config.development,config.test].filter(Boolean):names.filter(name=>name!=='rsi.json' && name!=='rsi-checks.json' && /\.(json|csv)$/i.test(name))
   const fill=(key,items,empty='请选择')=>{
     $('#'+key).innerHTML=option('',empty)+items.map(x=>option(x,x)).join('')
   }
   meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
-  const fixed=meta.reused || meta.bound || lockedExecution(meta)
+  const fixed=fixedSources(meta)
   for (const key of ['entry','evaluator']) {
     const items=fixed?[config[key]].filter(Boolean):meta.intake?.entryOptions?.[key]??[]
     if (fixed) $('#'+key).innerHTML=items.map(x=>option(x,x)).join('')
     else fill(key,items)
   }
-  fill('development',data)
-  fill('test',data,'仅用开发集')
+  showDatasets(meta)
   for (const key of configFields) {
     const el=$('#'+key)
     el.value=meta.draft?.[key]??config[key]??''
     delete el.dataset.edited
   }
-  if (!editing) $('#constraint-options').open=false
-  $('#source-data').hidden=fixed
+  if (!editing) {
+    $('#constraint-options').open=false
+    $('#source-options').open=false
+  }
   if (!Array.isArray(config.targets) || !config.guards || typeof config.guards!=='object' ||
       Array.isArray(config.guards)) throw Error('请检查 rsi.json 的 targets 和 guards')
   const searchGuards=Object.hasOwn(config,'searchGuards')?config.searchGuards:{}
@@ -511,11 +539,8 @@ function setup(meta,{skipped,editing=false}={}) {
   if (meta.reused || meta.designerLocal) form.insertAdjacentHTML('afterbegin',reuseNotice(meta))
   setupChecks(meta)
   showScoreRule(meta,editing)
-  $('#source-options').open=!config.entry || !config.development || !config.evaluator
   if (!editing) $('#advanced').open=false
   configureSolve(meta.fixedSeconds,config.solverSeconds)
-  $('#run-settings').hidden=$('#solve-settings').hidden
-  if (!editing) $('#run-settings').open=false
   const defaults=meta.nativeSearch??null
   const saved=meta.reused?meta.reuse:meta.quickstart
   const settings=saved?{
@@ -606,10 +631,10 @@ function configInput(assistant=false) {
   const conflict=ruleConflict(state.meta,config)
   if (conflict) throw Error(conflict)
   if (!config.direction) throw Error('请确认优化方向')
-  if (!config.entry || !config.development) throw Error('请选择求解入口和开发集')
+  if (!config.entry || !config.development) throw Error('请选择求解器入口和评测集')
   if (!assistant && (!config.title || !config.description || !config.goal)) throw Error('请填写名称、问题描述和优化目标')
   if (config.entry.split(':')[0]===config.evaluator.split(':')[0]) throw Error('求解入口和评测器须在不同文件中')
-  if (config.development===config.test) throw Error('请选择与开发集不同的独立测试集')
+  if (config.development===config.test) throw Error('请选择与评测集不同的测试集')
   const targets=[...state.selected]
   if ((!assistant && !targets.length) || targets.length>16) {
     requestAnimationFrame(()=>focusReviewField('scope'))
@@ -624,9 +649,9 @@ function configInput(assistant=false) {
 function updateDatasets() {
   const config=state.meta
   const active=!!state.split
-  $('#test').disabled=config.reused || config.bound || lockedExecution(config) || active
-  $('#development').disabled=config.reused || config.bound || lockedExecution(config) || active
-  const allowed=!config.reused && !config.fixedSeconds && !config.bound && $('#development').value && !$('#test').value
+  $('#test').disabled=active
+  $('#development').disabled=active
+  const allowed=!fixedSources(config) && $('#development').value && !$('#test').value
   $('#dataset-options').innerHTML=(active || allowed)?splitOptions(state.split):''
 }
 
@@ -642,7 +667,7 @@ async function changeSplit(undo) {
     delete files[state.split.name]
     config.test=''
   } else {
-    if (!name || config.test || state.meta.bound || state.meta.fixedSeconds) throw Error('请先选择一个开发集')
+    if (!name || config.test || state.meta.bound || state.meta.fixedSeconds) throw Error('请先选择一个评测集')
     const {development,test,...counts}=await splitDataset(files[name],format,false)
     let index=0
     do { config.test='rsi_holdout_'+(++index)+'.'+format }
@@ -664,8 +689,8 @@ async function changeSplit(undo) {
   state.split=next
   state.last=state.plan=null
   setupTrust(state.meta)
-  if (undo) $('#test').querySelector('option:checked')?.remove()
-  else $('#test').add(new Option(config.test,config.test))
+  showDatasets(state.meta)
+  $('#development').value=name
   $('#test').value=config.test
   $('#paths').innerHTML=fileTree(files)
   $('#file-count').textContent=Object.keys(files).length+' 个文件'
@@ -673,7 +698,7 @@ async function changeSplit(undo) {
   updateDatasets()
 }
 
-async function plan() {
+async function plan(preview=false) {
   if (!state.meta || !$('#trusted').checked) return
   if (testsRunning()) throw Error('请等待评测器自测完成')
   state.plan=null
@@ -686,8 +711,13 @@ async function plan() {
   const request={snapshot:state.meta.snapshot,config,...dependencies(),...budget(),...(checkMode()==='waived'?{checkMode:'waived'}:{}),trusted:true}
   const examples=testExamples($('#judge-tests'))
   if (examples) request.examples=examples
+  await testBeforePlan($('#judge-tests'),examples)
   $('#plan').textContent='预检与评测中…'
   const result=await api('plan',{...request,inlineConsent:true})
+  if (result.provider!==state.index.provider) {
+    state.index.provider=result.provider
+    throw Error('模型供应商已变更，请核对发送范围和预算后重新预检。')
+  }
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
     throw Error(`评测器实际返回的优化方向为 ${result.baseline.direction}，与实验定义冲突`)
   if (!result.baseline.valid || !Number.isFinite(result.baseline.score)) throw Error('请检查基线评测结果')
@@ -702,14 +732,20 @@ async function plan() {
   $('#studio').hidden=false
   $('article').innerHTML=planPage(state.plan,!!(state.index.active||state.index.otherActive))
   bindLaunch(state.plan)
-  showStep(1,[0,1],'核对预检与基线并授权启动后，可进入进化过程。')
+  showStep(1,[0,1])
   $('article').scrollTop=0
   window.scrollTo(0,0)
+  if (preview) {
+    $('article .baseline-evidence').open=true
+    const panel=$('article .launch-preview')
+    panel.open=true
+    panel.scrollIntoView({block:'start'})
+  }
 }
 
-async function start() {
-  if (!authorized(state.plan)) return clearLaunch()
-  const body=grant(state.plan)
+async function start(event) {
+  if (!authorized(state.plan,event)) return
+  const body=grant(state.plan,event)
   state.plan=null
   $('#plan').textContent='正在启动…'
   let id
@@ -915,7 +951,7 @@ async function requestOverview() {
   }
 }
 
-async function action(el) {
+async function action(el,event) {
   const {act,file,pick,removeTarget}=el.dataset
   if (act==='back-story') {
     const step=state.story
@@ -973,7 +1009,7 @@ async function action(el) {
       invalidateTests()
       return
     case 'edit': return editDefinition()
-    case 'start': return start()
+    case 'start': return start(event)
     case 'overview-preview': return previewOverview()
     case 'overview-cancel': return technicalReview.close()
     case 'overview-generate': return requestOverview()
@@ -999,7 +1035,7 @@ document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-explore]')
   if (tab && state.record) displayStage(tabStage(tab.dataset.explore,state.record.status))
   const control=e.target.closest('[data-pick],[data-act],[data-file],[data-remove-target]')
-  if (control) task(()=>action(control))
+  if (control) task(()=>action(control,e))
 })
 document.addEventListener('keydown',e=>{
   if (e.target.matches('g[data-pick]') && ['Enter',' '].includes(e.key)) {
@@ -1014,6 +1050,9 @@ globalThis.addEventListener?.('pageshow',event=>{
 form.addEventListener('click',e=>{
   if (e.target.closest('[data-split],[data-unsplit]')) task(()=>changeSplit(e.target.hasAttribute('data-unsplit')))
 })
+$('#preview-submit').addEventListener('click',()=>{
+  if (form.reportValidity()) task(plan,true)
+})
 form.addEventListener('submit',e=>{
   e.preventDefault()
   task(plan)
@@ -1021,11 +1060,12 @@ form.addEventListener('submit',e=>{
 form.addEventListener('input',({target})=>{
   if (state.plan) editDefinition()
   if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
-  if (configFields.includes(target.id) || target.id==='trusted' ||
+  const checkInput=configFields.includes(target.id) && target.id!=='title'
+  if (checkInput || target.id==='trusted' ||
       $('#guards').contains(target)) invalidateTests()
   if (target.id==='evaluator') $('#observed').hidden=target.value!==state.meta?.config.evaluator || !$('#observed').textContent
   queueMicrotask(syncReview)
-  if (configFields.includes(target.id)) {
+  if (checkInput) {
     state.last=null
     setCheckMode('auto')
   }
