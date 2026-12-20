@@ -110,6 +110,11 @@ def select(cfg, name):
     return Selection(name, model, weights)
 
 
+def configured_provider():
+    """Check the global choice without invoking a CLI during confirmation."""
+    return _read()[1].get("llm", {}).get("provider", "codex")
+
+
 def current():
     cfg = _read()[1].get("llm", {})
     return select(cfg, cfg.get("provider", "codex"))

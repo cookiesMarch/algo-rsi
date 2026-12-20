@@ -1,6 +1,6 @@
 import {displayObjective,signedPackingGap} from './curve.js'
 import {phasedSearch,strategyInput} from './strategy.js'
-import {baselineReport,confirmation,problemPresentation} from './preflight.js'
+import {baselineReport,confirmation,launchIssue,problemPresentation} from './preflight.js'
 import {studyBaseline} from './gh-results.js'
 import {details, h, icon} from './ui.js'
 import {management, trash, projectRecord, runLink} from './gallery.js'
@@ -270,16 +270,53 @@ export function authorization(plan) {
   $('summary').scrollTop=0
 }
 
+// A checked box belongs only to the preflight that rendered it. Never restore
+// consent from browser form state or carry it across a changed plan.
+let approval=null
+function launchKey(plan) {
+  const {ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext}=plan
+  return JSON.stringify([ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext])
+}
+
+export function clearLaunch() {
+  approval=null
+  const box=$('consent')
+  if (!box) return
+  box.checked=false
+  box.disabled=true
+  box.onchange=null
+  document.querySelector('[data-act="start"]').disabled=true
+}
+
+export function bindLaunch(plan) {
+  const box=$('consent'), button=document.querySelector('[data-act="start"]')
+  const key=launchKey(plan)
+  approval=null
+  box.checked=false
+  button.disabled=true
+  box.onchange=()=>{
+    if (box.disabled || launchIssue(plan) || key!==launchKey(plan)) return clearLaunch()
+    approval=box.checked?{plan,key,box}:null
+    button.disabled=!box.checked
+  }
+}
+
 export function authorized(plan) {
   const limit=plan?.inputs?.limit??plan?.limit
+  if (plan?.config) return !!approval && approval.plan===plan && !launchIssue(plan) &&
+    approval.box===$('consent') && approval.box.checked && !approval.box.disabled && approval.key===launchKey(plan)
   return !!limit && !plan.selftestGate?.blocked && $('authorization').open && $('consent').checked &&
     (limit<=4 || $('confirm-limit').valueAsNumber===limit)
 }
 
 export function grant(plan) {
-  if (!authorized(plan)) throw Error('请核对本次调用上限并授权')
+  if (!authorized(plan)) {
+    if (plan?.config) clearLaunch()
+    throw Error('请核对本次调用上限并授权')
+  }
+  if (plan.config) clearLaunch()
   const {ticket,token}=plan, limit=plan.inputs?.limit??plan.limit
-  return {ticket,confirm:token,consent:true,...(limit>4?{confirmLimit:limit}:{})}
+  return {ticket,confirm:token,consent:true,...(plan.config?{confirmProvider:plan.provider}:{}),...(limit>4?{confirmLimit:limit}:{})}
 }
 
 export function preflightError(error) {

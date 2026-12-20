@@ -354,31 +354,67 @@ function concurrency(plan) {
   return `<p>最多 2 份提案并行，先完成先入库。${solve}已发请求均计次。</p>`
 }
 
-// Display only the measured plan. Authorization is a separate, explicit action.
+export function launchIssue(plan,busy=false) {
+  if (busy) return '已有实验运行中'
+  if (plan.selftestGate?.status==='restricted') return '旧版仅支持本地预检'
+  if (plan.selftestGate?.blocked) return '自测通过后才能启动'
+  if (!plan.baseline?.valid || !Number.isFinite(plan.baseline.score)) return '请先通过基线评测'
+  if (missingProposalPreview(plan) || typeof plan.promptPreview!=='string' || !plan.promptPreview.trim())
+    return '缺少首轮发送预览，请重新预检。'
+  if (!Object.keys(plan.preview??{}).length ||
+      plan.config.targets?.some(key=>typeof plan.preview[key]!=='string')) return '可改代码预览不完整，请重新预检。'
+  if (!plan.ticket || !plan.token || !['codex','qoder'].includes(plan.provider) ||
+      !Number.isInteger(plan.limit) || plan.limit<1 ||
+      !Number.isInteger(plan.strategy?.seconds) || plan.strategy.seconds<0) return '启动计划不完整，请重新预检。'
+  return ''
+}
+
+function launchPanel(plan,busy) {
+  const issue=launchIssue(plan,busy)
+  const provider={codex:'Codex',qoder:'Qoder'}[plan.provider]??'供应商待确认'
+  const seconds=plan.strategy?.seconds
+  const duration=seconds===0?'不限':seconds && seconds%60===0?seconds/60+' 分钟':seconds?seconds+' 秒':'待确认'
+  const references=plan.qualityContext?.referenceLimit
+  const feedback=plan.study?.algorithmMode==='full'?
+    '可包含匿名分例指标、约束余量、求解耗时、收敛轨迹与失败原因。':
+    '可包含开发分、约束余量、求解耗时和失败原因。'
+  return `<section class="launch-panel" aria-labelledby="launch-title">
+    <h2 id="launch-title">开始进化</h2>
+    <p class="launch-budget"><b>${h(provider)}</b> · 搜索上限 ${h(duration)} · 最多请求 ${h(plan.limit??'—')} 次（失败计次）</p>
+    <p>发送授权代码、必要接口和开发反馈。原始数据、独立测试集和评测器留在本机。</p>
+    <details class="launch-preview"><summary>查看发送内容</summary>
+      <p>请确认代码和反馈不含敏感信息。后续请求可引用本次实验的授权改动、假设和评测摘要${Number.isInteger(references)?'，每次最多参考 '+references+' 个版本':''}。${feedback}</p>
+      ${plan.promptPreview?`<h3>首轮发送预览</h3><pre>${h(plan.promptPreview)}</pre>`:''}
+      <h3>可修改代码</h3>${selection(plan)}
+      ${proposalPreview(plan)}
+    </details>
+    ${issue?`<p class="warn" role="alert">${h(issue)}</p>`:''}
+    <label class="consent"><input type="checkbox" autocomplete="off" id="consent"${issue?' disabled':''}>
+      <span>我已核对发送范围及预算，授权使用模型额度。</span></label>
+    <div class="actions">
+      <button type="button" class="secondary" data-act="edit">修改实验定义</button>
+      <button type="button" class="primary" data-act="start" disabled>启动进化</button>
+    </div>
+  </section>`
+}
+
 export function prepared(plan, busy, detail, solution) {
   const config=plan.config
   const params=plan.inputs??plan
-  const action=plan.config?'authorize':'confirm'
-  const targets=config?.targets??Object.keys(plan.preview??{})
   const guards=config?businessGuards(config,plan):''
   const warning=!isNativeStudy(plan.study) && (plan.config?.test || plan.testCount) && (params.limit<2 || params.strategy?.iterations<2)
-  const incomplete=missingProposalPreview(plan)
   const blocked=plan.selftestGate?.blocked===true
+  const edit='<button type="button" class="secondary" data-act="edit">修改输入</button>'
   return `<section class="plan-page">
-    <div class="heading"><h1>预检与基线</h1>
-      <button type="button" class="secondary" data-act="edit">修改输入</button>
-    </div>
+    <div class="heading"><h1>预检与基线</h1>${config?'':edit}</div>
     ${selftestSummary(plan)}${baselineReport(plan,true,detail,solution)}
     ${blocked&&problemPresentation(plan).constraints?definitionSummary(plan):''}
-    ${blocked?`<details><summary>当前预算</summary>${summary(params,plan)}</details>`:''}
-    ${targets.length||guards?`<details class="preflight-scope"><summary>改动边界与业务规则</summary>
-      ${targets.length?`<p>可修改 ${targets.map(id=>`<code>${h(id)}</code>`).join('、')}</p>`:''}
-      ${guards}</details>`:''}
-    ${incomplete?'<p class="warn">缺少首轮发送预览，请重新预检。</p>':''}
+    ${guards?`<details class="preflight-scope"><summary>业务规则</summary>${guards}</details>`:''}
+    ${config?.test && plan.holdoutReuse?.count?holdoutReuse(plan):''}
     ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
-    <section class="authorization">
-    <button type="button" class="primary" data-act="${action}" ${busy||incomplete||blocked?'disabled':''}>${busy?'已有实验运行中':plan.selftestGate?.status==='restricted'?'旧版仅支持本地预检':blocked?'自测通过后才能启动':'核对并启动进化'}</button>
-    </section>
+    ${config?launchPanel(plan,busy):`<section class="authorization">
+      <button type="button" class="primary" data-act="confirm" ${busy||blocked?'disabled':''}>${busy?'已有实验运行中':'核对并启动进化'}</button>
+    </section>`}
   </section>`
 }
 

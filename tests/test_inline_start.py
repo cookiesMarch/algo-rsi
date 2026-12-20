@@ -1,0 +1,102 @@
+"""Inline project consent is specific to one measured request."""
+
+import subprocess
+
+import pytest
+from test_project_search import TASK, app, configured  # noqa: F401
+
+from algo_rsi.agent import settings
+from algo_rsi.custom.strategy import PRESETS
+from algo_rsi.server import Problem
+
+
+def test_bound_inline_consent():
+    subprocess.run(
+        ["node", "--input-type=module"],
+        check=True,
+        input=r"""
+    import assert from 'node:assert/strict'
+    import {prepared} from './web/preflight.js'
+    import {authorized,grant,bindLaunch} from './web/workbench.js'
+    for (const limit of [2,4,5,40,60]) {
+      const p={config:{entry:'m:solve',targets:['m#module']},limit,strategy:{seconds:90},
+        provider:limit===5?'qoder':'codex',baseline:{valid:true,score:2},ticket:'t',token:'k',
+        promptPreview:'<request>',preview:{'m#module':'<editable>'},proposalContext:{x:'<read>'},
+        selftestGate:{blocked:false,status:'passed'}}
+      const html=prepared(p,false)
+      for(const text of [limit===5?'Qoder':'Codex','90 秒',limit+' 次','查看发送内容',
+        '&lt;request&gt;','&lt;editable&gt;','&lt;read&gt;','失败计次','修改实验定义'])assert.ok(html.includes(text),text)
+      assert.doesNotMatch(html,/<dialog|confirm-limit|<request>|<editable>|<read>|\schecked[ >]/)
+      assert.match(html,/data-act="start" disabled/)
+      const input={checked:false,disabled:false},button={disabled:true}
+      global.document={getElementById:()=>input,querySelector:()=>button}
+      bindLaunch(p)
+      assert.throws(()=>grant(p))
+      input.disabled=false;bindLaunch(p)
+      input.checked=true
+      assert.equal(authorized(p),false)
+      input.onchange()
+      assert.equal(button.disabled,false)
+      assert.deepEqual(grant(p),{ticket:'t',confirm:'k',consent:true,confirmProvider:p.provider,
+        ...(limit>4?{confirmLimit:limit}:{})})
+      assert.throws(()=>grant(p))
+      for(const patch of [{limit:9},{provider:'other'},{promptPreview:'other'},{strategy:{seconds:10}},
+          {token:'new'},{selftestGate:{blocked:true}},{preview:{x:'changed'}}]){
+        const q={...p}
+        input.disabled=false;bindLaunch(q);input.checked=true;input.onchange()
+        Object.assign(q,patch)
+        assert.throws(()=>grant(q))
+      }
+      for(const patch of [{promptPreview:' '},{ticket:null},{preview:{}},{baseline:{valid:false}},
+          {selftestGate:{blocked:true,status:'failed'}}]){
+        assert.match(prepared({...p,...patch},false),/id="consent" disabled/)
+      }
+      assert.match(prepared(p,true),/id="consent" disabled/)
+    }
+    """,
+        text=True,
+        timeout=10,
+    )
+
+
+def test_provider_and_preview_must_match_inline_plan(app, monkeypatch):  # noqa: F811
+    meta = app.write("/api/projects/inspect", {"files": TASK.copy()})
+    plan = app.write(
+        "/api/projects/plan",
+        {
+            "snapshot": meta["snapshot"],
+            "trusted": True,
+            "config": configured(meta),
+            "strategy": PRESETS["quick"]
+            | {"qualitySearch": True, "searchMode": "adaptive"},
+            "limit": 5,
+            "inlineConsent": True,
+        },
+    )
+    req = {
+        "ticket": plan["ticket"],
+        "confirm": plan["token"],
+        "consent": True,
+        "confirmLimit": 5,
+    }
+    with pytest.raises(Problem, match="供应商"):
+        app.write("/api/projects/start", req)
+    req["confirmProvider"] = "codex"
+    for changes in [
+        {"consent": False},
+        {"confirmLimit": 6},
+        {"confirmLimit": 5.0},
+        {"ticket": "old"},
+    ]:
+        with pytest.raises(Problem):
+            app.write("/api/projects/start", req | changes)
+    with pytest.raises(Problem):
+        app.write("/api/projects/start", req | {"confirmProvider": "qoder"})
+    with monkeypatch.context() as m:
+        m.setattr(settings, "configured_provider", lambda: "qoder")
+        with pytest.raises(Problem, match="供应商"):
+            app.write("/api/projects/start", req)
+    app.projects.pending[2]["promptPreview"] = ""
+    with pytest.raises(Problem, match="预览"):
+        app.write("/api/projects/start", req)
+    assert not app.projects.active

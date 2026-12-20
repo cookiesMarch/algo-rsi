@@ -57,8 +57,8 @@ def test_designer_first_preview_and_existing_judge_path(tmp_path):
         const preflight=prepared(plan,false)
         assert.match(preflight,/class="plan-definition" open/)
         assert.match(preflight,/容量不得超过 5/)
-        assert.match(preflight,/总预算 30 秒 · 调用上限 2 次 · 单次求解 ≤ 3 秒/)
-        assert.match(preflight,/data-act="authorize" disabled>自测通过后才能启动/)
+        assert.match(preflight,/搜索上限 30 秒 · 最多请求 2 次/)
+        assert.match(preflight,/自测通过后才能启动[\s\S]*id="consent" disabled/)
         assert.match(confirmation(plan),/容量不得超过 5/)
 
         const nodes=new Map()

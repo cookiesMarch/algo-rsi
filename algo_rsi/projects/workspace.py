@@ -462,10 +462,12 @@ class Projects:
             optional = (
                 {"approvedDependencies"}
                 if path == "selftest"
-                else {"approvedDependencies", "checkMode", "examples"}
+                else {"approvedDependencies", "checkMode", "examples", "inlineConsent"}
             )
             check(
-                body.keys() - optional == expected and body["trusted"] is True,
+                body.keys() - optional == expected
+                and body["trusted"] is True
+                and type(body.get("inlineConsent", False)) is bool,
                 "请先检查并确认本地项目可信",
             )
             check(
@@ -562,6 +564,7 @@ class Projects:
                     gate,
                     evidence,
                     dedicated,
+                    body.get("inlineConsent", False),
                 )
             baseline = (
                 _client_full_eval(plan["baseline"])
@@ -659,11 +662,24 @@ class Projects:
             raise self.problem(409, "已有实验运行或计划失效")
         ticket, files, plan = self.pending
         expected = {"ticket": ticket, "confirm": plan["token"], "consent": True}
+        # The preflight ticket determines the consent protocol. A caller cannot
+        # drop a field during start to downgrade an inline ticket to the old API.
+        binding, examples_sha, planned_gate, evidence, dedicated, inline = (
+            self.pending_selftest
+        )
+        if inline:
+            provider = routing.provider_of(plan["modelPolicy"])
+            check(
+                body.get("confirmProvider") == provider == settings.configured_provider(),
+                "供应商已变化，请重新预检并授权",
+            )
+            expected.update(confirmProvider=provider)
+        if inline or plan["strategy"].get("qualitySearch"):
+            check(bool(plan.get("promptPreview", "").strip()), "缺少发送预览，请重新预检")
         if plan["limit"] > 4:
             check(type(body.get("confirmLimit")) is int, "请再次确认调用上限")
             expected.update(confirmLimit=plan["limit"])
         check(body == expected and body["consent"] is True, "请核对授权和计划")
-        binding, examples_sha, planned_gate, evidence, dedicated = self.pending_selftest
         if planned_gate["blocked"]:
             raise self.problem(409, planned_gate["message"])
         config = plan["config"]

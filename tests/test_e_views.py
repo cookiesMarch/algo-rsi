@@ -31,7 +31,7 @@ const evaluation=(distance,name='dev')=>({valid:true,score:distance,metrics:{dis
     stages:[{phase:'full',status:'passed',count:1,seconds:5}]}})
 const base={study,config,baseline:evaluation(10),limit:4,preflight:{durationMs:5100},
   proposalContext:{interfaces:{'interfaces.py':'<contract>'}},promptPreview:'<preview>',
-  preview:{'algorithm.py#module':'<source>'}}
+  preview:{'algorithm.py#module':'<source>','operators.py#module':'<ops>','policy.py#module':'<policy>'}}
 const record={...base,id:'example',mode:'offline',status:'completed',best:'P02',selected:'P00',
   events:[
     {id:'P01',phase:'finished',verdict:'rejected',evaluation:evaluation(12),parent:'P00',
@@ -62,8 +62,8 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
       '候选算法自报的运行统计仅在本地展示'])
     assert.equal(authorization.split('&lt;preview&gt;').length,2)
     const page=planPage(base)
-    check(page,['改动边界与业务规则','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
-    assert.doesNotMatch(page,/首轮发送预览|&lt;preview&gt;|&lt;contract&gt;/)
+    check(page,['查看发送内容','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
+    assert.match(page,/首轮发送预览[\s\S]*&lt;preview&gt;[\s\S]*&lt;contract&gt;/)
     check(confirmation({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
     check(confirmation({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
     const rows=versions(record)
@@ -74,7 +74,7 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
     assert.doesNotMatch(old,/只验证时间窗变化/)
     const missing=planPage({...base,promptPreview:null})
     assert.match(missing,/缺少首轮发送预览/)
-    assert.match(missing,/data-act="authorize" disabled/)
+    assert.match(missing,/id="consent" disabled/)
     """)
 
 

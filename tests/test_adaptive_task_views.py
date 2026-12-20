@@ -49,7 +49,7 @@ def test_phased_search_discloses_budget_and_only_displays_recorded_decisions():
     render(r"""
         const {planPage,versions,outcome}=await import('./web/project-views.js')
         const plan={
-          config:{entry:'f.py:solve',description:'示例',targets:['f.py#x'],direction:'min'},
+          ticket:"t",token:"k",provider:"codex",preview:{'f.py#x':'code'},config:{entry:'f.py:solve',description:'示例',targets:['f.py#x'],direction:'min'},
           baseline:{valid:true,score:42},limit:4,promptPreview:'<request>',
           strategy:{...search.presets.quick,qualitySearch:true,searchMode:'adaptive'},
           qualityContext:{version:4,referenceLimit:4,referenceFormat:'mechanisms'}
@@ -62,7 +62,7 @@ def test_phased_search_discloses_budget_and_only_displays_recorded_decisions():
           assert.match(view(old),/每 20 次/)
           assert.doesNotMatch(view(old),/精细收敛/)
         }
-        assert.match(planPage(plan),/data-act="authorize" >/)
+        assert.match(planPage(plan),/id="consent">/)
         const inspect=(base,phaseDecision)=>{
           const record={...base,id:'example',mode:'codex',status:'completed',best:'P01',
             selected:'P01',events:[{id:'P01',parent:'P00',phase:'finished',verdict:'promoted',

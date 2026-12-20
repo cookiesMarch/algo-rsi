@@ -18,7 +18,7 @@ def test_compact_preflight_live_progress_and_delivery():
         const preflight=planPage(plan)
         assert.match(preflight,/基线得分<\/small><strong>7/)
         assert.match(preflight,/<details class="baseline-evidence">/)
-        assert.doesNotMatch(preflight,/approved prompt|approved code/)
+        assert.match(preflight,/<details class="launch-preview">[\s\S]*approved prompt[\s\S]*approved code/)
         const grant=confirmation(plan)
         assert.equal(grant.split('approved prompt').length,2)
         assert.match(grant,/approved code/)

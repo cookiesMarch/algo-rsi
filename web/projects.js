@@ -4,10 +4,10 @@ import {mountTests,offerTests,resetTests,selftestGateMessage,testExamples,testRe
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
 import {businessGuards, h, icon, option} from './ui.js'
 import {sourceViewer,reuseNotice} from './frozen-source.js'
-import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
+import {splitOptions,splitDataset,bindLaunch,clearLaunch,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure,configureSolve} from './strategy.js'
 import {revealSelection} from './lineage.js'
-import {baselineAside,mountExploration,setExplorationTab} from './exploration.js'
+import {mountExploration,setExplorationTab} from './exploration.js'
 import {versionStory} from './research.js'
 import {problemPresentation} from './preflight.js'
 import {mountStudy} from './gh-results.js'
@@ -17,8 +17,7 @@ import {
 } from './project-views.js'
 
 const $=s=>document.querySelector(s)
-const form=$('#create'), dialog=$('#authorization')
-dialog.addEventListener('close',()=>$('#summary').replaceChildren())
+const form=$('#create')
 const params=new URLSearchParams(location.search)
 const run=params.get('run')
 const renderSource=sourceViewer(api)
@@ -622,7 +621,7 @@ async function plan() {
   const examples=testExamples($('#judge-tests'))
   if (examples) request.examples=examples
   $('#plan').textContent='预检与评测中…'
-  const result=await api('plan',request)
+  const result=await api('plan',{...request,inlineConsent:true})
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
     throw Error(`评测器实际返回的主分方向为 ${result.baseline.direction}，与实验定义冲突`)
   if (!result.baseline.valid || !Number.isFinite(result.baseline.score)) throw Error('请检查基线评测结果')
@@ -632,22 +631,28 @@ async function plan() {
   state.last=remember(state.plan)
   closeCopilot()
   $('#page').hidden=true
-  $('#run').innerHTML=baselineAside(state.plan)
+  $('#run').replaceChildren()
   $('#studio').classList.add('baseline')
   $('#studio').hidden=false
   $('article').innerHTML=planPage(state.plan,!!(state.index.active||state.index.otherActive))
+  bindLaunch(state.plan)
   showStep(1,[0,1],'核对预检与基线并授权启动后，可进入进化过程。')
   $('article').scrollTop=0
   window.scrollTo(0,0)
 }
 
 async function start() {
-  if (!authorized(state.plan)) return
+  if (!authorized(state.plan)) return clearLaunch()
   const body=grant(state.plan)
   state.plan=null
-  dialog.close()
   $('#plan').textContent='正在启动…'
-  const {id}=await api('start',body)
+  let id
+  try {
+    id=(await api('start',body)).id
+  } catch (e) {
+    editDefinition()
+    throw e
+  }
   location.assign('/projects?run='+encodeURIComponent(id))
 }
 
@@ -683,6 +688,7 @@ function changeStage(stage) {
 }
 
 function editDefinition() {
+  clearLaunch()
   state.plan=null
   updateSelftestGate()
   $('#studio').hidden=true
@@ -898,8 +904,6 @@ async function action(el) {
       invalidateTests()
       return
     case 'edit': return editDefinition()
-    case 'authorize': return authorization(state.plan)
-    case 'cancel': return dialog.close()
     case 'start': return start()
     case 'overview-preview': return previewOverview()
     case 'overview-cancel': return technicalReview.close()
@@ -934,7 +938,9 @@ document.addEventListener('keydown',e=>{
     task(()=>action(e.target))
   }
 })
-dialog.addEventListener('input',()=>{$('[data-act="start"]').disabled=!authorized(state.plan)})
+globalThis.addEventListener?.('pageshow',event=>{
+  if (event.persisted && state.plan) editDefinition()
+})
 
 form.addEventListener('click',e=>{
   if (e.target.closest('[data-split],[data-unsplit]')) task(()=>changeSplit(e.target.hasAttribute('data-unsplit')))
@@ -944,6 +950,7 @@ form.addEventListener('submit',e=>{
   task(plan)
 })
 form.addEventListener('input',({target})=>{
+  if (state.plan) editDefinition()
   if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
   if (configFields.includes(target.id) || ['approve-deps','trusted'].includes(target.id) ||
       $('#guards').contains(target)) invalidateTests()

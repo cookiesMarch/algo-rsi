@@ -136,18 +136,6 @@
     <form method="dialog" class="actions"><button class="secondary">返回检查</button>
       <button type="button" class="primary" id="trust-trial">信任文件并预检</button></form>
   </dialog>
-  <dialog id="authorization" aria-labelledby="confirmTitle">
-    <h2 id="confirmTitle">确认启动进化</h2>
-    <div id="summary"></div>
-    <label id="large" hidden>本次调用超过 4 次。输入调用上限再次确认
-      <input type="number" id="confirm-limit" inputmode="numeric" min="5">
-    </label>
-    <label class="consent"><input type="checkbox" id="consent">
-      <span>我已核对发送范围和供应商，授权本次调用。</span>
-    </label>
-    <div class="actions"><button data-act="cancel" class="secondary">取消</button>
-      <button data-act="start" class="primary" disabled>确认并启动</button></div>
-  </dialog>
   <dialog id="technical-review" aria-labelledby="technical-review-title">
     <h2 id="technical-review-title">确认生成 AI 技术总结</h2>
     <p>授权本实验单独调用一次 <strong id="technical-provider"></strong>。请核对下方将发送的全文。</p>
