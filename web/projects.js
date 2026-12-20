@@ -9,7 +9,7 @@ import {configure,configureSolve} from './strategy.js'
 import {revealSelection} from './lineage.js'
 import {mountExploration,setExplorationTab} from './exploration.js'
 import {versionStory} from './research.js'
-import {problemPresentation} from './preflight.js'
+import {problemPresentation,ruleConflict} from './preflight.js'
 import {mountStudy} from './gh-results.js'
 import {
   choices, planPage, examples, fileTree, guard, ledger, outcome, readFolder,
@@ -217,17 +217,10 @@ function syncReview() {
     rules.dataset.rendered=markup
     rules.hidden=!markup
   }
-  const business=meta.business
-  const display=$('#business-summary')
-  if (business) {
-    const problem=problemPresentation({...meta,config:current,business:{
-      ...business,
-      ...Object.fromEntries(['description','goal','constraints'].filter(key=>current[key]!==meta.inspectionConfig?.[key]).map(key=>[key,current[key]??'']))
-    }})
-    display.innerHTML=[['问题',problem.description],['优化目标',problem.goal],['硬约束',problem.constraints]]
-      .filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+h(value)+'</p>').join('')
-    display.hidden=!display.innerHTML
-  } else display.hidden=true
+  const conflict=ruleConflict(meta,current)
+  const note=$('#fixed-rule-note')
+  note.hidden=!conflict
+  note.textContent=conflict
   $('#dataset-summary').textContent=datasetSummary(meta,current)
   if ($('#intake-summary')) syncIntake(meta,current,summary.join(' · '))
 }
@@ -314,12 +307,10 @@ export function focusReviewField(key) {
   }
   const el=key==='dependencies'?$('#approve-deps')??$('#dependencies'):document.getElementById(key)
   if (!el) return
-  if (el.readOnly && el.hidden) return focusReviewField('locked-'+key)
   if (el.disabled && $('#source-fields').hidden) return focusReviewField('locked-sources')
   if (el.hidden) return
   const disclosure=el.closest?.('details')
   if (disclosure) disclosure.open=true
-  if (el.closest?.('#business-source')) $('#business-source').open=true
   if (el.id==='dependencies'||el.id==='score-rule'||el.id.startsWith('locked-')) el.tabIndex=-1
   el.scrollIntoView({block:'center'})
   el.focus({preventScroll:true})
@@ -393,34 +384,20 @@ function setup(meta,{skipped,editing=false}={}) {
   fill('development',data)
   fill('test',data,'仅用开发集')
   for (const key of configFields) {
-    $('#'+key).value=config[key]??''
-    delete $('#'+key).dataset.edited
+    const el=$('#'+key)
+    el.value=meta.draft?.[key]??config[key]??''
+    delete el.dataset.edited
   }
   meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
-  for (const key of configFields) {
-    const el=$('#'+key)
-    if (el.tagName==='SELECT') el.disabled=meta.reused || meta.bound || !!meta.nativeSearch
-    else {
-      el.readOnly=!!meta.nativeSearch || (meta.bound && key!=='title')
-      const text=$('#locked-'+key)
-      text.hidden=!el.readOnly || !el.value
-      text.textContent=el.readOnly?el.value:''
-      el.hidden=$('label[for="'+key+'"]').hidden=el.readOnly
-    }
+  for (const key of ['entry','evaluator','development','test']) {
+    $('#'+key).disabled=meta.reused || meta.bound || !!meta.nativeSearch
   }
   const projection=problemPresentation(meta)
-  const original=$('#business-source')
-  original.hidden=!meta.business
-  original.open=false
-  if (meta.business) original.append($('#problem-edit'))
-  else original.before($('#problem-edit'))
   const technical=$('#business-technical')
   technical.innerHTML=[['输入与输出',projection.interface],['运行条件',projection.restrictions]]
     .filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+h(value)+'</p>').join('')
   technical.hidden=!technical.innerHTML
-  const fieldsLocked=!!meta.nativeSearch || meta.bound
-  $('#constraint-options').hidden=fieldsLocked && !config.constraints && !config.soft
-  $('#constraint-options').open=false
+  if (!editing) $('#constraint-options').open=false
   const fixed=$('#entry').disabled
   $('#source-fields').hidden=fixed
   $('#locked-sources').hidden=!fixed
@@ -455,11 +432,13 @@ function setup(meta,{skipped,editing=false}={}) {
   $('#source-options').open=!config.entry || !config.development || !config.evaluator
   if (!editing) $('#advanced').open=false
   configureSolve(meta.fixedSeconds,config.solverSeconds)
-  const settings=meta.nativeSearch??(meta.reused?{strategy:meta.reuse.strategy,reused:true}:null)
-  const quickstart=!meta.reused && meta.quickstart
-  $('#strategy').dispatchEvent(new CustomEvent('strategy:project',{
-    detail:{settings:quickstart?{...settings,...quickstart,quickstart:true}:settings,editing}
-  }))
+  const defaults=meta.nativeSearch??null
+  const saved=meta.reused?meta.reuse:meta.quickstart
+  const settings=saved?{
+    ...defaults,strategy:saved.strategy??{},
+    limit:saved.limit??defaults?.limit,reused:!!meta.reused,imported:true,registered:!!defaults
+  }:defaults
+  $('#strategy').dispatchEvent(new CustomEvent('strategy:project',{detail:{settings,editing}}))
   updateDatasets()
   state.selected=new Set(initialTargets(meta,editing))
   const first=[...state.selected][0]?.split('#')[0] ?? $('#entry').value.split(':')[0]
@@ -539,6 +518,8 @@ async function inspect(id,items) {
 
 function configInput(assistant=false) {
   const config=formConfig()
+  const conflict=ruleConflict(state.meta,config)
+  if (conflict) throw Error(conflict)
   if (!config.direction) throw Error('请确认评测主分方向')
   if (!config.entry || !config.development) throw Error('请选择求解入口和开发集')
   if (!assistant && (!config.title || !config.description || !config.goal)) throw Error('请填写名称、问题描述和优化目标')
@@ -956,7 +937,10 @@ form.addEventListener('input',({target})=>{
       $('#guards').contains(target)) invalidateTests()
   if (target.id==='evaluator' && target.value!==state.meta?.config.evaluator) $('#observed').replaceChildren()
   queueMicrotask(syncReview)
-  if (configFields.includes(target.id)) setCheckMode('auto')
+  if (configFields.includes(target.id)) {
+    state.last=null
+    setCheckMode('auto')
+  }
 })
 form.addEventListener('change',({target})=>{
   if (['entry','direction','development','evaluator','test'].includes(target.id)) state.last=null
@@ -996,7 +980,9 @@ async function applyDraft(result,trial) {
     const meta=identical?state.meta:await api('inspect',{files})
     if (!identical) state.last=null
     state.plan=null
-    setup({...meta,inspectionConfig:meta.inspectionConfig??meta.config,config},{editing:true})
+    const draft=Object.fromEntries(['title','description','goal','constraints','soft']
+      .map(key=>[key,config[key]??'']))
+    setup({...meta,inspectionConfig:meta.inspectionConfig??meta.config,config,draft},{editing:true})
     setCheckMode(result.checkMode)
     if (approved && $('#approve-deps')) $('#approve-deps').checked=true
     offerTests($('#judge-tests'),result.suggestedTests,examples,result.reviewFixtures)
@@ -1035,7 +1021,7 @@ function acceptDefinition(definition) {
       if ($('#'+key).value!==definition[key]) $('#'+key).dataset.edited='1'
       $('#'+key).value=definition[key]
     }
-  if (optionalProblemFields.some(key=>definition[key])) $('#constraint-options').open=true
+  if (definition.soft) $('#constraint-options').open=true
   state.selected=new Set(definition.targets)
   showTargets()
   state.last=null

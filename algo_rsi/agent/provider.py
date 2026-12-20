@@ -22,7 +22,7 @@ class Receipt(TypedDict):
 
 class ProposalProvider(Protocol):
     def request(self, prompt: str, decode: Callable[[str], dict]) -> Receipt:
-        """Exactly one bounded turn. Report failures, including timeout, without retry."""
+        """Exactly one bounded CLI invocation. Report failures, including timeout, without retry."""
         ...
 
 

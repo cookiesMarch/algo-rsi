@@ -169,3 +169,39 @@ def test_qoder_defaults_are_exact_and_both_required(local, monkeypatch):
     with pytest.raises(ValueError, match="目录"):
         settings.use("qoder")
     assert settings.current().provider == "codex"
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_qoder_bounded_failure_and_audit(local, app, tmp_path, recover):  # noqa: F811
+    cli = tmp_path / "qodercli"
+    cli.write_text(
+        cli.read_text().replace(
+            "if text.startswith",
+            f"""
+if not {recover} or len(pathlib.Path(__file__).with_name('calls').read_text().splitlines()) == 1:
+    print(json.dumps(dict(type="result",subtype="error_max_turns",num_turns=1,is_error=True,
+        errors=["Reached maximum number of turns (1)"],error_code=47902)))
+    sys.exit(1)
+if text.startswith""",
+        )
+    )
+    settings.use("qoder")
+    request = inspect_and_plan(
+        app,
+        limit=6,
+        strategy=PRESETS["quick"]
+        | {"iterations": 6, "qualitySearch": True, "searchMode": "adaptive"},
+    )
+    request["confirmLimit"] = 6
+    run = app.write("/api/projects/start", request)
+    app.projects.worker.join(timeout=22)
+    folder = app.projects.folder(run["id"])
+    record = history.load(folder)
+    events = record["events"]
+    assert events[0]["verdict"] == "invalid_response"
+    assert len(events) == len((tmp_path / "calls").read_text().splitlines())
+    if recover:
+        assert len(events) == 6 and events[-1]["evaluation"]["valid"]
+    else:
+        assert 4 <= len(events) <= 5 and record["status"] == "blocked"
+    assert search.verify(folder) == {"verified": True}

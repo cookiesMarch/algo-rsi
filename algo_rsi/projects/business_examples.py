@@ -74,6 +74,7 @@ def fingerprint(files, config):
 
 
 _INDEX = {
+    "8bf16d94a83bb97748e2c2c3fccad4e19184d0c40261650d6cf4a4cb2a3e0f65": "try-circle",
     "da965939f52c5744b64ad81b789b24e215ffd268cd3c94815ca83caf9c6c5e66": "try-circle",
     "201fad9f68f39e242176b4c0bbfa0830c3e7394351396f7ce34910daeb88bd3a": "projects/circle",
     "e68885abffaa4b2a8733bab9ea0ccef61a561b48ef275179c71a9f7ec3decfd1": "gh1000-e",

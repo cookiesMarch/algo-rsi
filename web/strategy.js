@@ -25,6 +25,18 @@ const reasons = {
   tool_use:'模型请求了未授权的工具', output_limit:'输出超过限制'
 }
 const field = key=>document.querySelector('#'+key)
+const projectModes=new WeakMap()
+const adaptiveMode={qualitySearch:true,searchMode:'adaptive'}
+
+function initialMode(strategy={}) {
+  const flags=Object.fromEntries(['qualitySearch','followNewBest'].filter(key=>typeof strategy[key]==='boolean')
+    .map(key=>[key,strategy[key]]))
+  const {searchMode}=strategy
+  const supported=['native','adaptive'].includes(searchMode) && flags.qualitySearch!==false && !flags.followNewBest
+  if (supported) return {flags:{...flags,qualitySearch:true,searchMode},notice:''}
+  const notice=searchMode!=null?'已保存的搜索方式与当前策略不兼容，已按支持的设置预填。':''
+  return {flags:Object.keys(flags).length?flags:adaptiveMode,notice}
+}
 
 function values() {
   return Object.fromEntries(Object.keys(labels).map(k=>
@@ -42,7 +54,8 @@ export function strategyInput() {
     throw Error('种群容量不能小于岛屿数或精英容量')
   }
   // The historical file-only API accepts the original strategy fields only.
-  if (field('strategy').dataset?.qualitySearch!=null) return {...s,qualitySearch:true,searchMode:'adaptive'}
+  const root=field('strategy')
+  if (root.dataset?.qualitySearch!=null) return {...s,...(projectModes.get(root)?.flags??adaptiveMode)}
   return s
 }
 
@@ -126,8 +139,10 @@ export function configure({bounds,maxCalls}) {
       field(key).value=(project?.strategy??defaults)[key]??value??''
     }
     // Imported strategies are input to a new draft, never an authorization.
-    field('limit').value=project?(project.limit??''):2
-    const initial=project?.quickstart?project.strategy:null
+    const fresh=!project || (project.imported && !project.reused && project.limit===undefined)
+    field('limit').value=fresh?2:(project.limit??'')
+    const initial=project?.imported || project?.quickstart?project.strategy:null
+    projectModes.set(el,initialMode(initial??{}))
     field('patience').value=initial?.patience??0
     for (const key of ['iterations',...populationFields]) {
       field(key).value=initial?.[key]??''
@@ -179,22 +194,26 @@ export function configure({bounds,maxCalls}) {
       reservation(s.seconds,solve)||(s.seconds>0?(el.dataset?.qualitySearch!=null?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
       s.target!=null?`达标分 ${s.target}。`:'',
     ]
-    hint.textContent=valid ? rounds+details.join('') :
-      '调用上限请输入 1–'+capLimit+' 的整数'
+    const modeNotice=projectModes.get(el)?.notice??''
+    hint.textContent=(valid ? rounds+details.join('') :
+      '调用上限请输入 1–'+capLimit+' 的整数')+modeNotice
     field('preview').textContent = [`${s.islands||'—'} 岛`, `种群 ${s.population||'—'}`,
       `精英 ${s.archive||'—'}`, valid?migrationHint(s,cap):''].filter(Boolean).join(' · ')
   }
   el.addEventListener('strategy:project',({detail:{settings=null,editing=false}})=>{
-    if (editing && JSON.stringify(settings)===JSON.stringify(project)) return
+    // Applying a designer edit re-inspects the same project without its local
+    // budget file. Preserve all typed fields while refreshing execution caps.
     project=settings??null
     const target=field('target')
     const targetLabel=target.parentElement?.firstChild
     if (targetLabel) targetLabel.textContent=project?.objective==='totalDistance'?'目标配送总距离':labels.target
     field('limit').max=settings?.maxCalls??maxCalls
     field('iterations').max=settings?.maxIterations??bounds.iterations[1]
-    field('seconds').max=settings&&!settings.reused?3600:bounds.seconds[1]
-    field('seconds').min=settings&&!settings.reused?1:bounds.seconds[0]
-    reset()
+    const registered=!!settings?.registered || !!settings && !settings.reused && !settings.imported
+    field('seconds').max=registered?3600:bounds.seconds[1]
+    field('seconds').min=registered?1:bounds.seconds[0]
+    if (editing) update()
+    else reset()
   })
   el.addEventListener('input',update)
   el.addEventListener('strategy:solve',update)

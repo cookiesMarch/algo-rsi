@@ -94,7 +94,10 @@ def matches(files, config, *, development_only=False):
     ):
         return False
     reference, frozen = _reference()
-    if config != frozen:
+    editable = {"title", "description", "soft"}
+    if {k: v for k, v in config.items() if k not in editable} != {
+        k: v for k, v in frozen.items() if k not in editable
+    }:
         return False
     if development_only and frozen["test"] not in files:
         # The private worker stages Python files and the development set only.

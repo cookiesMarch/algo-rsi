@@ -73,13 +73,13 @@ def test_exact_one_prompt_from_clean_home_and_no_tool_or_session(tmp_path, monke
     }
     assert "QODER_PERSONAL_ACCESS_TOKEN" in call["env"]
     args = call["argv"]
+    assert "--max-turns" not in args
     assert PROMPT not in args
     assert {"-p", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
     for key, expected in {
         "--tools": "",
         "--setting-sources": "",
         "--max-model-request-retries": "0",
-        "--max-turns": "1",
         "-m": MODEL,
         "-o": "stream-json",
     }.items():
@@ -117,7 +117,8 @@ def test_unknown_model_and_usage_not_invented(tmp_path):
     [
         ({"type": "assistant"}, "invalid_events"),
         ({"num_turns": True}, "invalid_events"),
-        ({"num_turns": 2}, "invalid_events"),
+        ({"num_turns": 0}, "invalid_events"),
+        ({"num_turns": -1}, "invalid_events"),
         ({"is_error": True, "errors": ["quota private"]}, "quota"),
         ({"subtype": "error_during_execution", "errors": ["private"]}, "cli_error"),
         ({"modelUsage": {MODEL: {}, "other": {}}}, "invalid_events"),
@@ -333,3 +334,148 @@ def test_bounded_flash_thinking_keeps_other_models_unchanged(tmp_path):
     other.mkdir()
     QoderAgent("Qwen4-Max", cli(other)).request(PROMPT, json.loads)
     assert "--thinking" not in single_call(other)["argv"]
+
+
+def test_nonzero_stream_rejects_ambiguous_or_tool_turns(tmp_path):
+    rejected = {
+        "type": "result",
+        "subtype": "error_max_turns",
+        "is_error": True,
+        "num_turns": 1,
+        "error_code": 47902,
+        "errors": ["Reached maximum number of turns (1)"],
+    }
+
+    def send(*frames, stderr=""):
+        raw = "\n".join(map(json.dumps, frames))
+        return QoderAgent(
+            MODEL, cli(tmp_path, raw, tail=f"sys.exit({stderr!r} or 1)")
+        ).request(PROMPT, json.loads)
+
+    safe = send(rejected)
+    assert safe["status"] == "invalid_response"
+    assert safe["diagnostic"]["reason"] == "turn_limit"
+    assert safe["diagnostic"]["exitCode"] == 1
+    assert safe["diagnostic"]["errorCode"] == 47902
+    assert send(rejected, stderr="429 private")["status"] == "quota"
+    assert send(rejected | {"errors": ["auth private"]})["status"] == "auth"
+    assert send(rejected | {"permission_denials": [{}]})["status"] == "tool_use"
+    assert (
+        send(
+            rejected
+            | {"error_code": 503, "errors": [], "subtype": "error_during_execution"}
+        )["status"]
+        == "invalid_response"
+    )
+    assert send(rejected | {"error_code": 400})["status"] == "cli_error"
+    assert send(rejected | {"model": "other"})["status"] == "cli_error"
+    user = {"type": "user", "message": "private"}
+    ambiguous = send(user, rejected)
+    assert ambiguous["status"] == "invalid_events"
+    assert ambiguous["diagnostic"]["events"] == ["user", "result/error_max_turns"]
+    prohibited = send(
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "tool_use", "input": "private"}]},
+        },
+        user,
+        rejected,
+    )
+    assert prohibited["status"] == "tool_use"
+    assert prohibited["diagnostic"]["errorCode"] == 47902
+    assert "private" not in json.dumps([ambiguous, prohibited])
+
+
+def test_optional_research_is_not_executed_or_persisted(tmp_path):
+    from algo_rsi.projects import worker
+
+    config = {
+        "evaluator": "judge.py:evaluate",
+        "entry": "solver.py:solve",
+        "targets": ["solver.py#module"],
+    }
+    files = {"solver.py": "def solve(n): return n\n"}
+    changes = {"solver.py#module": "def solve(n): return n+1\n"}
+    data = {
+        "hypothesis": "修改",
+        "research": {
+            "observation": "26 个",
+            "mechanism": "private",
+            "expected": "更好",
+        },
+        "changes": changes,
+    }
+
+    def run(text):
+        return QoderAgent(MODEL, cli(tmp_path, SUCCESS | {"result": text})).request(
+            PROMPT, lambda raw: worker.decode(raw, files, config, [], research={})
+        )
+
+    ok = run(json.dumps(data))
+    assert ok["status"] == "ok" and ok["omitted"] == ["research"]
+    assert "private" not in json.dumps(ok)
+    assert (
+        worker.decode(ok["response_text"], files, config, [], research={})
+        == ok["response"]
+    )
+    assert run("oops")["diagnostic"]["reason"] == "json"
+    assert (
+        run(json.dumps(data | {"changes": {"solver.py#module": "def !"}}))[
+            "diagnostic"
+        ]["reason"]
+        == "code"
+    )
+    out = run(json.dumps(data | {"changes": {"judge.py#module": "pass"}}))
+    assert out["status"] == "cli_error" and out["diagnostic"]["reason"] == "permission"
+    assert len((tmp_path / "calls").read_text().splitlines()) == 4
+
+
+def test_multi_turn_text_is_one_final_candidate(tmp_path):
+    text = {
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "draft"}]},
+    }
+
+    def receive(frames):
+        raw = "\n".join(map(json.dumps, [*frames, SUCCESS | {"num_turns": 2}]))
+        return QoderAgent(MODEL, cli(tmp_path, raw)).request(PROMPT, json.loads)
+
+    ok = receive([text, text])
+    assert ok["cliTurns"] == 2 and ok["response"] == {"answer": 42}
+    assert "--max-turns" not in single_call(tmp_path)["argv"]
+    assert receive([text, {"type": "user"}, text])["status"] == "invalid_events"
+    assert (
+        receive([text, {"type": "system", "subtype": "custom"}, text])["status"]
+        == "invalid_events"
+    )
+    assert (
+        receive(
+            [
+                text,
+                {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+                text,
+            ]
+        )["status"]
+        == "tool_use"
+    )
+
+
+def test_localized_edit_cannot_touch_other_modules(tmp_path):
+    from algo_rsi.projects import worker
+
+    data = {
+        "hypothesis": "edit",
+        "edits": [{"region": "judge.py#module", "before": "a", "after": "b"}],
+    }
+    receipt = QoderAgent(
+        MODEL, cli(tmp_path, SUCCESS | {"result": json.dumps(data)})
+    ).request(
+        PROMPT,
+        lambda raw: worker.decode(
+            raw, {}, {"targets": ["solver.py#module"]}, [], full=True
+        ),
+    )
+    assert (
+        receipt["status"] == "cli_error"
+        and receipt["diagnostic"]["reason"] == "permission"
+    )

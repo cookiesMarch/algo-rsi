@@ -17,6 +17,8 @@ _DESIGNER_PROTECTED = {
     "9a2c3a7fc77181f62af8df6b09b5432ec6783a5e987200cd100324a74dd10abb",  # Circle
     "cdff4c6015f78634fe1418b876cc3bebb379bf98e8e68db66404b5077ee803f1",  # GH1000
 }
+DRAFT_FIELDS = ("title", "description", "goal", "constraints", "soft")
+_EDITABLE = {"title", "description", "soft"}
 _REFERENCE = re.compile(
     r"\b(?:bks|gap|packomania)\b|已知(?:最佳|参考值)|参考(?:解|值)\s*[:=：]",
     re.IGNORECASE,
@@ -108,6 +110,61 @@ def draft(record, files):
     }
 
 
+def draft_fields(config, projected):
+    from algo_rsi.definition import definition_text
+
+    display = config | definition_text(config) | projected
+    return {key: display.get(key, "") for key in DRAFT_FIELDS}
+
+
+def validate_definition(meta, config):
+    if not meta["fixedRules"]:
+        return config
+    from algo_rsi.definition import definition_text
+
+    original = meta["config"]
+    original_text = definition_text(original)
+    view = meta["draft"]
+    result = config.copy()
+    for key, label in (("goal", "优化目标"), ("constraints", "硬约束")):
+        if key not in config:
+            if key in original:
+                result[key] = original[key]
+            continue
+        if key == "goal" and not view[key]:
+            continue
+        accepted = [view[key]]
+        if key in original:
+            accepted.append(original[key])
+        scope.check(
+            any(config[key] == text for text in accepted),
+            f"{label}已变化，当前固定评测器尚未验证该定义。请恢复原规则，或修改项目评测器后重新导入并自测。",
+        )
+        if key in original:
+            result[key] = original[key]
+        elif (
+            original_text[key] and result.get("description") != original["description"]
+        ):
+            result[key] = original_text[key]
+        else:
+            result.pop(key)
+    if (
+        original_text["constraints"]
+        and "constraints" not in result
+        and result.get("description") != original["description"]
+    ):
+        result["constraints"] = original_text["constraints"]
+    return result
+
+
+def same_execution(config, original):
+    return {"searchGuards": {}} | {
+        k: v for k, v in config.items() if k not in _EDITABLE
+    } == {"searchGuards": {}} | {
+        k: v for k, v in original.items() if k not in _EDITABLE
+    }
+
+
 def validate(meta, files, body):
     old, cfg = meta["config"], body["config"]
     fields = ("entry", "evaluator", "test", "development", "direction")
@@ -122,7 +179,7 @@ def validate(meta, files, body):
     )
     if meta.get("nativeSearch") or timed.matches(files, old):
         scope.check(
-            {"searchGuards": {}} | cfg == {"searchGuards": {}} | old,
+            same_execution(cfg, old),
             "登记任务须保持原始实验定义",
         )
     if meta["reuse"]["checks"]:

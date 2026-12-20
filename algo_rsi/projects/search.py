@@ -268,6 +268,17 @@ def prepare(
             baseline["score"],
             native,
         )
+    elif not gh_study.full(native_study) and (
+        (frozen is None and contextual)
+        or (frozen is not None and "promptPreview" in frozen)
+    ):
+        fields["promptPreview"] = worker.prompt(
+            prompt_config,
+            preview,
+            {"parent": "P00", "id": "P01", "parentScore": baseline["score"], "feedback": []},
+            read_only=fields.get("proposalContext"),
+            native=native,
+        )
     if check_mode is not None and (native or not timed.matches(files, config)):
         fields["checkMode"] = check_mode
         fields["validation"] = feasibility.project_report(
@@ -513,6 +524,7 @@ class Trial:
         self.feedback = []
         self.elapsed = 0
         self.block = None
+        self.provider_failures = 0
 
     def reason(self, attempts, seconds):
         reason = self.block or stop_reason(
@@ -623,6 +635,8 @@ class Trial:
             legacy_size="sourcePolicy" not in self.record,
             native=self.native,
         )
+        if i == 1 and "promptPreview" in self.record:
+            check(prompt == self.record["promptPreview"])
         return previous, files, start, prompt
 
     def publish_grant(
@@ -929,6 +943,15 @@ class Trial:
             )
             if verdict in BLOCKING_ERRORS:
                 self.block = verdict
+        # Only new, bounded Qoder turns participate. Old journals keep their
+        # recorded stopping policy. Count by actual commit order, not slot ID.
+        if self.record["mode"] == "qoder" and receipt.get("transport"):
+            if verdict in ("invalid_response", "timeout"):
+                self.provider_failures += 1
+                if self.provider_failures >= 4 and not self.block:
+                    self.block = "cli_error"
+            else:
+                self.provider_failures = 0
         features = None
         if self.full and sources:
             start = start | gh_e_discovery.changes(previous["sources"], sources)
@@ -988,6 +1011,21 @@ class Trial:
                 **({"screening": screening} if screening else {}),
             }
         )
+        diagnostic = receipt.get("diagnostic") or {}
+        explanation = messages_for(self.record["mode"])[verdict]
+        if (
+            self.record["mode"] == "qoder"
+            and receipt.get("transport")
+            and verdict in ("invalid_response", "cli_error")
+        ):
+            explanation = {
+                "permission": "提案尝试修改授权范围外的代码，已阻断",
+                "schema": "提案缺少必要字段或格式不符",
+                "json": "提案未返回完整的 JSON 对象",
+                "code": "候选源码未通过静态校验",
+                "turn_limit": "Qoder 内部轮次已耗尽，未收到最终提案",
+                "transient_service": "Qoder 服务暂时不可用，未收到最终提案",
+            }.get(diagnostic.get("reason"), explanation)
         return start | {
             "phase": "finished",
             "verdict": verdict,
@@ -995,7 +1033,7 @@ class Trial:
                 result["feedback"]
                 if guard_result
                 or ("study" in self.record and result and not result["valid"])
-                else messages_for(self.record["mode"])[verdict]
+                else explanation
             ),
             "hypothesis": hypothesis,
             "evaluation": result,

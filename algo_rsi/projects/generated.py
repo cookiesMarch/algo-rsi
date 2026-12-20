@@ -171,13 +171,14 @@ def validate(files: dict[str, str], config: dict) -> None:
         "请保持评测入口和评分方向不变，评测文件不能参与进化",
     )
     if "rsi.json" in files:
+        from algo_rsi.definition import definition_text
+
         bound = json.loads(files["rsi.json"])
         check(
             isinstance(bound, dict)
             and all(
                 config.get(key) == bound.get(key)
                 for key in (
-                    "description",
                     "goal",
                     "entry",
                     "development",
@@ -185,8 +186,11 @@ def validate(files: dict[str, str], config: dict) -> None:
                     "targets",
                 )
             )
+            and definition_text(config)["constraints"]
+            == definition_text(bound)["constraints"]
             and all(
-                config.get(key, "") == bound.get(key, "") for key in DEFINITION_TEXT
+                config.get(key, "") == bound.get(key, "")
+                for key in DEFINITION_TEXT - {"constraints", "soft"}
             ),
             "实验定义已变化，请在助手中重新确认",
         )

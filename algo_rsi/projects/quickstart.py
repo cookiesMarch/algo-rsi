@@ -4,59 +4,127 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from algo_rsi.custom.strategy import BOUNDS, validate
 from algo_rsi.experiment.records import digest
+from algo_rsi.limits import MAX_SEARCH_CALLS
 
 from . import scope
 
 BUDGET_FILE = "rsi-budget.json"
 
-# Pin both filesets. A budget envelope is removable only from its own original
-# project, so an edited project is still subject to the ordinary import checks.
+# Pin both filesets when regenerating the published packages. Importing a local
+# envelope does not participate in any of the original project trust checks.
 _PACKAGES = (
     (
         "circle-packing",
         "try-circle",
         "circle",
-        "3cf9f8dcfd90ce2a33d35ac3491e16eb3e162ed9d2017ca518e1f02d2faefc2f",
+        (
+            "a7ab601c66996d83e81263118583493d3842cb8a376f2e08dcf1a545472dea3b",
+            # Also accept the published starter before its title and text changed.
+            "3cf9f8dcfd90ce2a33d35ac3491e16eb3e162ed9d2017ca518e1f02d2faefc2f",
+        ),
         "6a5ac7f1b18b16a803f02e59b0218345cf12a30111d86dd51bc1e421c9240eb6",
     ),
     (
         "vrptw",
         "gh1000-e",
         "vrptw",
-        "9928b8713a4edc772d449e47fcb7afd7b940adaada71a896c25bd879144f2c60",
+        ("9928b8713a4edc772d449e47fcb7afd7b940adaada71a896c25bd879144f2c60",),
         "920f1bdee30188810e16585893fadd6c8bfc7f6f807ed11faa38ab21a8c14cfd",
     ),
 )
 
 
 def unwrap(files):
-    """Return the exact project and its local budget for a recognized envelope."""
+    """Return the project without the validated local budget file."""
     if not isinstance(files, dict) or BUDGET_FILE not in files:
         return files, None
     scope.tree(files)
     raw = files[BUDGET_FILE]
-    budget_hash = sha256(raw.encode()).hexdigest()
-    allowed = next(
-        (project_hash for *_, project_hash, key in _PACKAGES if key == budget_hash),
-        None,
-    )
-    if allowed is None:
-        return files, None
     project = {name: source for name, source in files.items() if name != BUDGET_FILE}
-    if digest(project) != allowed:
-        return files, None
-    return project, json.loads(raw)
+    return project, _ordinary_budget(raw)
+
+
+def _ordinary_budget(raw):
+    prefix = BUDGET_FILE + " · "
+    try:
+        settings = json.loads(raw, object_pairs_hook=scope.unique)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(prefix + "请输入有效且字段唯一的 JSON") from error
+    scope.check(isinstance(settings, dict) and settings, prefix + "请提供预算对象")
+    for key in settings.keys() - {"limit", "strategy"}:
+        raise ValueError(prefix + f"{key[:64]} 不是预算字段")
+    if "limit" in settings:
+        limit = settings["limit"]
+        scope.check(
+            type(limit) is int and 1 <= limit <= MAX_SEARCH_CALLS,
+            prefix + f"limit 须为 1–{MAX_SEARCH_CALLS} 的整数",
+        )
+    strategy = settings.get("strategy", {})
+    scope.check(isinstance(strategy, dict), prefix + "strategy 须为对象")
+    flags = {"followNewBest", "qualitySearch"}
+    for key, value in strategy.items():
+        field = prefix + f"strategy.{key[:64]} "
+        if key in BOUNDS:
+            low, high, _label = BOUNDS[key]
+            scope.check(
+                type(value) is int and low <= value <= high,
+                field + f"须为 {low}–{high} 的整数",
+            )
+        elif key in flags:
+            scope.check(type(value) is bool, field + "须为布尔值")
+        elif key == "searchMode":
+            scope.check(
+                value in ("native", "adaptive"), field + "须为 native 或 adaptive"
+            )
+        elif key == "target":
+            scope.check(
+                value is None
+                or (type(value) in (int, float) and abs(value) <= 2**53 - 1),
+                field + "须为有限数值或 null",
+            )
+        else:
+            raise ValueError(field + "不是进化策略字段")
+    if "searchMode" in strategy:
+        scope.check(
+            strategy.get("qualitySearch") is not False
+            and not strategy.get("followNewBest"),
+            prefix + "strategy.searchMode 与质量搜索或最佳版本跟进配置冲突",
+        )
+    if {"exploration", "exploitation", "weighted"} <= strategy.keys():
+        scope.check(
+            sum(strategy[key] for key in ("exploration", "exploitation", "weighted"))
+            == 100,
+            prefix + "strategy 的三种采样比例之和须为 100%",
+        )
+    if "population" in strategy:
+        scope.check(
+            strategy["population"]
+            >= max(strategy.get("islands", 1), strategy.get("archive", 1)),
+            prefix + "strategy.population 不能小于岛屿数或精英档案容量",
+        )
+    if BOUNDS.keys() | {"target"} <= strategy.keys():
+        try:
+            defaults = {"qualitySearch": True} if "searchMode" in strategy else {}
+            validate(defaults | strategy, allow_followup=True)
+        except ValueError as error:
+            raise ValueError(prefix + str(error)) from error
+    return settings
 
 
 def regenerate(examples: Path):
     """Rebuild the two folders from their verified source projects and budgets."""
-    for target, source, budget, *_ in _PACKAGES:
+    for target, source, budget, snapshots, budget_digest in _PACKAGES:
         project = scope.directory(examples / source)
         raw = (examples / "budgets" / (budget + ".json")).read_bytes().decode()
         envelope = project | {BUDGET_FILE: raw}
-        _, settings = unwrap(envelope)
-        scope.check(settings is not None, f"快速开始材料发生变化：{target}")
+        scope.check(
+            digest(project) in snapshots
+            and sha256(raw.encode()).hexdigest() == budget_digest,
+            f"快速开始材料发生变化：{target}",
+        )
+        _ordinary_budget(raw)
         destination = examples / "quickstart" / target
         scope.check(
             not destination.exists()

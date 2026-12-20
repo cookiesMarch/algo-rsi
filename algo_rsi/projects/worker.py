@@ -176,7 +176,9 @@ def prompt_parts(
         context = context | {"researchContext": research}
         explanation += directions_prompt() + "\n"
         if config.get("business"):
-            explanation += "In research fields omit all numerals, source symbols and filenames.\n"
+            explanation += (
+                "In research fields omit all numerals, source symbols and filenames.\n"
+            )
     dependencies = config.get("environment", {})
     if dependencies.get("protocol") == "uv-numeric-v1":
         packages = ", ".join(dependencies["dependencies"])
@@ -259,19 +261,30 @@ def decode(
     replacements_only=False,
     research=None,
 ):
+    reason = "json"
     try:
         data = json.loads(raw, object_pairs_hook=scope.unique)
         plan = None
         if research is not None and isinstance(data, dict) and "research" in data:
             from . import directions
 
+            reason = "research"
             plan = directions.validate(data.pop("research"), research)
+        reason = "schema"
         if (
             full
             and not replacements_only
             and isinstance(data, dict)
             and data.keys() == {"hypothesis", "edits"}
         ):
+            if isinstance(data["edits"], list) and any(
+                isinstance(edit, dict)
+                and isinstance(edit.get("region"), str)
+                and edit["region"] not in config["targets"]
+                for edit in data["edits"]
+            ):
+                reason = "permission"
+                raise ValueError
             data["changes"] = localized_changes(
                 data.pop("edits"), scope.preview(files, config)
             )
@@ -283,7 +296,12 @@ def decode(
             and len(h) <= 160
             and h.isprintable()
         )
-        next_files = scope.apply(files, config, data["changes"], reserved=reserved)
+        reason = "code"
+        changes = data["changes"]
+        if isinstance(changes, dict) and changes.keys() - set(config["targets"]):
+            reason = "permission"
+            raise ValueError
+        next_files = scope.apply(files, config, changes, reserved=reserved)
         if full:
             from algo_rsi.projects import gh_e
 
@@ -298,7 +316,9 @@ def decode(
         check_model_text(scope.preview(next_files, config).values())
         key = signature(next_files, config)
     except (ValueError, TypeError, SyntaxError, RecursionError, OverflowError):
-        raise RuleError("invalid_response") from None
+        error = RuleError("invalid_response")
+        error.reason = reason
+        raise error from None
     if key in seen:
         if research is not None:
             # Journal the validated declaration. Never evaluate or admit this program.
@@ -365,7 +385,9 @@ class Client:
         journal = Path(g["journal"]) if "journal" in g else None
         with lock(journal / "snapshot.json") if journal else nullcontext():
             if journal and (
-                (journal / "stop.request").exists() or (self.folder / "closed").exists()
+                (journal / "stop.request").exists()
+                or (self.folder / "closed").exists()
+                or (self.folder / "dispatch.closed").exists()
             ):
                 save(path / "unsent.json", True)
                 return None

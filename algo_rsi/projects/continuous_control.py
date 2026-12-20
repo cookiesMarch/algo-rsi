@@ -123,7 +123,12 @@ class Journal:
         if not trial.replay:
             # Linearize the target with the final dispatch check, before
             # exposing this result. A granted task is not yet a request.
-            if not expired and trial.reason(self.db.completed, elapsed) == "target":
+            if trial.block:
+                # Close only the provider boundary. Solves already running
+                # must finish normally and keep their own receipts.
+                with lock(trial.folder / "snapshot.json"):
+                    (self.folder / "dispatch.closed").touch()
+            elif not expired and trial.reason(self.db.completed, elapsed) == "target":
                 self.seal_dispatch()
             self.record["events"][i - 1] = event
             self.record.update(best=trial.best, elites=event["elites"])

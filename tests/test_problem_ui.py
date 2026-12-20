@@ -9,7 +9,7 @@ def test_business_projection_and_original_definition_are_both_readable():
         ["node", "--input-type=module"],
         input=r"""
         import assert from 'node:assert/strict'
-        import {confirmation,problemPresentation} from './web/preflight.js'
+        import {confirmation,problemPresentation,ruleConflict} from './web/preflight.js'
         import {frozenDefinition} from './web/workbench.js'
         const config={title:'任务',description:'Original solver contract',goal:'raw score',
           interface:'raw interface',restrictions:'raw execution rules',constraints:'original constraints',
@@ -33,6 +33,16 @@ def test_business_projection_and_original_definition_are_both_readable():
         assert.match(auth,/首轮发送预览[\s\S]*actual prompt with raw score/)
         assert.match(auth,/原始项目定义[\s\S]*original constraints/)
         assert.equal(JSON.stringify(record),saved)
+        const draft={...business,title:'新草稿',soft:'准时优先'}
+        const registered={config,draft,fixedRules:true}
+        assert.equal(ruleConflict(registered,{...draft,title:'重命名',description:'我的问题说明',soft:''}),'')
+        assert.equal(ruleConflict(registered,{...draft,goal:'  业务目标  '}),'')
+        assert.match(ruleConflict(registered,{...draft,goal:'新评分规则'}),/优化目标.*固定评测/)
+        assert.match(ruleConflict(registered,{...draft,constraints:''}),/硬约束.*固定评测/)
+        assert.equal(ruleConflict({...registered,fixedRules:false},{...draft,constraints:'用户编辑'}),'')
+        const html=(await import('node:fs')).readFileSync('web/projects.html','utf8')
+        assert.doesNotMatch(html,/business-summary|business-source|原始项目定义/)
+        assert.match(html,/<textarea id="constraints"[\s\S]*<details id="constraint-options"><summary>软约束/)
         """,
         text=True,
         cwd=Path(__file__).resolve().parents[1],

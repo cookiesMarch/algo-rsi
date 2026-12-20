@@ -131,21 +131,28 @@ def test_new_draft_resets_pending_consent_and_passed_test_without_touching_histo
         )
     with pytest.raises(Problem, match="重新导入"):
         app.write("/api/projects/plan", request(meta))
-    new = app.write("/api/projects/plan", request(second, goal="最小化 GAP"))
+    with pytest.raises(Problem, match="优化目标已变化"):
+        app.write("/api/projects/plan", request(second, goal="最小化 GAP"))
+    new = app.write("/api/projects/plan", request(second, description="重新描述问题"))
+    assert app.projects.pending[2]["config"]["description"] == "重新描述问题"
     assert new["selftestGate"]["status"] == "stale"
     assert new["ticket"] and new["token"] != plan["token"]
     assert history.load(folder) == record and app.projects.worker is None
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec required")
-def test_local_only_score_has_no_start_ticket_even_after_editing_goal(app, monkeypatch):
+def test_local_only_score_has_no_start_ticket_even_after_editing_description(
+    app, monkeypatch
+):
     files = history.raw(history.BUNDLED / PROJECT, "snapshot.json")
     monkeypatch.setattr(
         frozen, "_LOCAL_ONLY", {sha256(files["judge.py"].encode()).hexdigest()}
     )
     meta = reuse(app)
     assert meta["reuse"]["legacy"]
-    plan = app.write("/api/projects/plan", request(meta, goal="最小化主分"))
+    with pytest.raises(Problem, match="优化目标已变化"):
+        app.write("/api/projects/plan", request(meta, goal="最小化主分"))
+    plan = app.write("/api/projects/plan", request(meta, description="修改问题"))
     assert plan["baseline"]["score"] == 158
     assert plan["ticket"] is None and plan["selftestGate"]["status"] == "restricted"
     with pytest.raises(Problem, match="计划失效"):
@@ -171,10 +178,11 @@ def test_reimported_archive_does_not_restore_legacy_start_or_assistant(
     meta = app.write("/api/projects/inspect", {"files": files})
     assert meta["localOnly"] and meta["designerLocal"]
     assert not meta.get("reused")
-    plan = app.write(
-        "/api/projects/plan",
-        request(meta | {"reuse": record}, goal="重新定义目标"),
-    )
+    with pytest.raises(Problem, match="优化目标已变化"):
+        app.write(
+            "/api/projects/plan", request(meta | {"reuse": record}, goal="重新定义目标")
+        )
+    plan = app.write("/api/projects/plan", request(meta | {"reuse": record}))
     assert plan["ticket"] is None and plan["selftestGate"]["status"] == "restricted"
     assert app.projects.pending is None and app.projects.worker is None
     with pytest.raises(Problem, match="仅支持本地理解"):

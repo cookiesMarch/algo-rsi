@@ -314,6 +314,15 @@ function scopePreview(plan) {
     ${selection(plan)}${proposalPreview(plan)}`
 }
 
+export function ruleConflict(meta,config) {
+  const fixed=meta.fixedRules??(meta.nativeSearch || meta.reused || meta.bound || meta.designerLocal)
+  if (!fixed) return ''
+  const expected=meta.draft??meta.config
+  const changed=[['goal','优化目标'],['constraints','硬约束']]
+    .filter(([key])=>(key!=='goal'||expected.goal) && (config[key]??'').trim()!==(expected[key]??'').trim())
+  return changed.length?changed.map(([,label])=>label).join('和')+'已修改，与固定评测规则不一致。请恢复原规则，或在项目中同步修改评测器后重新导入。':''
+}
+
 export function problemPresentation(record) {
   const definition=record.experiment??record.config??record.inputs??{}
   const config=record.config??definition

@@ -1,6 +1,6 @@
 {
-  "title": "26 圆 · 自编算法 · 仅 NumPy",
-  "description": "solve(payload) 接收仅含整数 n 的字典，本例 n=26。返回 list[list[number]]，恰好 n 行 [x,y,r]，分别表示圆心坐标与半径。每个数必须有限，半径严格为正，所有圆完整位于单位正方形内，两两不重叠，允许相切。禁止硬编码解、使用外部布局或参考坐标。保留接口，可完全重写 solver.py 和新增函数。仅可用 Python 标准库与 NumPy 基础数值运算。求解算法须自行实现，不可调用现成优化器或外部求解器。单线程，每次求解限 200 秒，包含导入、初始化和结果返回。",
+  "title": "circle packing",
+  "description": "solve(payload) 接收仅含整数 n 的字典，本例 n=26。返回 list[list[number]]，恰好 n 行 [x,y,r]，分别表示圆心坐标与半径。每个数必须有限，半径严格为正，所有圆完整位于单位正方形内，两两不重叠，允许相切。",
   "goal": "最大化 26 个圆的半径总和。",
   "direction": "max",
   "entry": "solver.py:solve",

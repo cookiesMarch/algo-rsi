@@ -48,6 +48,27 @@ def test_verified_starter_budgets_prefill_and_allow_edits():
           assert.equal(strategyInput().population,17)
         }
 
+        const historical={...budgets[1].strategy,seconds:0,target:0,seed:0,migrationRate:0,
+          qualitySearch:false,followNewBest:false}
+        delete historical.searchMode
+        open({limit:5,strategy:historical,reused:true,imported:true})
+        assert.deepEqual(strategyInput(),historical)
+        assert.equal(field('limit').valueAsNumber,5)
+
+        open({limit:5,strategy:{seconds:0,qualitySearch:false},imported:true})
+        assert.equal(strategyInput().qualitySearch,false)
+        assert.equal(strategyInput().seconds,0)
+        assert.equal(strategyInput().iterations,5)
+        assert.equal(field('seconds').min,0)
+
+        edit('limit',7)
+        edit('population',22)
+        open(null,true)
+        assert.equal(field('limit').valueAsNumber,7)
+        assert.equal(strategyInput().population,22)
+        assert.equal(strategyInput().qualitySearch,false)
+        open({strategy:{seconds:90},imported:true})
+        assert.equal(field('limit').valueAsNumber,2)
         open({limit:60,strategy:{...budgets[1].strategy,seconds:900}})
         assert.equal(field('limit').valueAsNumber,60)
         assert.equal(strategyInput().iterations,60)

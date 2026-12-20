@@ -125,11 +125,11 @@ def test_conversation_draft_and_review(conversation):
     )
     assert draft["files"]["test.json"] == '[{"never_for_prompt":4}]'
     scope.validate(draft["files"], c)
+    scope.validate(draft["files"], c | {"description": "新描述", "soft": "新偏好"})
     for change in (
         {"targets": ["secret_module.py#module"]},
         {"goal": "changed"},
         {"constraints": "changed"},
-        {"soft": "changed"},
         {"interface": "changed"},
         {"restrictions": "changed"},
         {"test": ""},

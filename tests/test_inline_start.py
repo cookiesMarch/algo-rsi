@@ -100,3 +100,32 @@ def test_provider_and_preview_must_match_inline_plan(app, monkeypatch):  # noqa:
     with pytest.raises(Problem, match="预览"):
         app.write("/api/projects/start", req)
     assert not app.projects.active
+
+
+def test_imported_classic_budget_has_actual_inline_preview(app, tmp_path):  # noqa: F811
+    from algo_rsi.projects import search
+
+    meta = app.write("/api/projects/inspect", {"files": TASK.copy()})
+    plan = app.write(
+        "/api/projects/plan",
+        {
+            "snapshot": meta["snapshot"],
+            "trusted": True,
+            "inlineConsent": True,
+            "config": configured(meta),
+            "strategy": PRESETS["quick"] | {"qualitySearch": False},
+            "limit": 2,
+        },
+    )
+    run = app.write(
+        "/api/projects/start",
+        {
+            "ticket": plan["ticket"],
+            "confirm": plan["token"],
+            "consent": True,
+            "confirmProvider": "codex",
+        },
+    )
+    app.projects.worker.join(timeout=18)
+    assert plan["promptPreview"] == (tmp_path / "P01.stdin").read_text()
+    assert search.verify(app.projects.folder(run["id"])) == {"verified": True}

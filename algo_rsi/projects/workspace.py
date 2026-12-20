@@ -103,7 +103,7 @@ class Projects:
         self.root = app.data / "projects"
         self.overview = overview.Overview(app.data, problem)
         self.selftests = selftest_gate.Gate(app.data)
-        self.reused = None
+        self.reused = self.imported = None
         self.pending_selftest = None
         self.run_labels = _run_labels(app.data / "run-labels.json")
         self.active = self.worker = self.pending = self.snapshot = None
@@ -395,7 +395,7 @@ class Projects:
 
     def local_action(self, path, body, *, comparison=None):
         if path == "inspect":
-            self.snapshot = self.reused = None
+            self.snapshot = self.reused = self.imported = None
             preset = None
             if body.keys() == {"reuse"}:
                 record, files = frozen.original(self.folder(body["reuse"]))
@@ -421,8 +421,17 @@ class Projects:
             }
             if preset:
                 result["quickstart"] = preset
-            if view := business.project(files, meta["config"]):
+            view = business.project(files, meta["config"])
+            if view:
                 result["business"] = view
+            result["draft"] = frozen.draft_fields(meta["config"], view)
+            result["fixedRules"] = bool(
+                "reuse" in body
+                or native
+                or timed.matches(files, meta["config"])
+                or frozen.designer_local(files)
+                or scope.manifest(files).get("evaluator")
+            )
             if frozen.designer_local(files):
                 result["designerLocal"] = True
                 if message := frozen.block_reason(files, meta["config"]):
@@ -430,16 +439,28 @@ class Projects:
             if native:
                 settings = json.loads(files["strategy.json"])
                 max_calls = gh_study.call_cap(files, meta["config"], native)
+                iterations = gh_study.iteration_cap(native)
+                if preset:
+                    strategy = preset.get("strategy", {})
+                    check(
+                        preset.get("limit", max_calls) <= max_calls,
+                        f"{quickstart.BUDGET_FILE} · limit 超过登记项目上限 {max_calls}",
+                    )
+                    check(
+                        iterations is None
+                        or strategy.get("iterations", iterations) <= iterations,
+                        f"{quickstart.BUDGET_FILE} · strategy.iterations 超过登记项目上限 {iterations}",
+                    )
+                    check(
+                        1 <= strategy.get("seconds", 1) <= 3600,
+                        f"{quickstart.BUDGET_FILE} · strategy.seconds 须为 1–3600",
+                    )
                 result["nativeSearch"] = {
                     "developmentCount": native.SPEC["stages"][-1],
                     "strategy": settings["strategy"],
                     "limit": min(settings["limit"], max_calls),
                     "maxCalls": max_calls,
-                    **(
-                        {"maxIterations": iterations}
-                        if (iterations := gh_study.iteration_cap(native))
-                        else {}
-                    ),
+                    **({"maxIterations": iterations} if iterations else {}),
                     **(
                         {"objective": native.SPEC["objective"]}
                         if gh_study.distance(native)
@@ -453,6 +474,18 @@ class Projects:
                         limit=None, strategy=record["strategy"]
                     )
                 self.reused = deepcopy(meta | result)
+            self.imported = deepcopy(
+                {
+                    "config": meta["config"],
+                    "draft": result["draft"],
+                    "fixedRules": result["fixedRules"],
+                    "registered": bool(
+                        native
+                        or timed.matches(files, meta["config"])
+                        or environment.fixed_seconds(files)
+                    ),
+                }
+            )
             return meta | result
         if path in ("plan", "selftest"):
             base = {"config", "snapshot", "trusted"}
@@ -477,6 +510,15 @@ class Projects:
             files = self.snapshot[1]
             config = body["config"]
             check(isinstance(config, dict) and config.keys() <= scope.FIELDS)
+            scope.validate_definition_text(config)
+            if self.imported:
+                config = frozen.validate_definition(self.imported, config)
+                if self.imported["registered"]:
+                    check(
+                        frozen.same_execution(config, self.imported["config"]),
+                        "登记项目须保持原始执行入口、数据、评测器、方向和可改范围",
+                    )
+            body = body | {"config": config}
             if self.reused:
                 body = frozen.validate(self.reused, files, body)
             native = gh_study.registered(files, config)
@@ -670,12 +712,16 @@ class Projects:
         if inline:
             provider = routing.provider_of(plan["modelPolicy"])
             check(
-                body.get("confirmProvider") == provider == settings.configured_provider(),
+                body.get("confirmProvider")
+                == provider
+                == settings.configured_provider(),
                 "供应商已变化，请重新预检并授权",
             )
             expected.update(confirmProvider=provider)
         if inline or plan["strategy"].get("qualitySearch"):
-            check(bool(plan.get("promptPreview", "").strip()), "缺少发送预览，请重新预检")
+            check(
+                bool(plan.get("promptPreview", "").strip()), "缺少发送预览，请重新预检"
+            )
         if plan["limit"] > 4:
             check(type(body.get("confirmLimit")) is int, "请再次确认调用上限")
             expected.update(confirmLimit=plan["limit"])
