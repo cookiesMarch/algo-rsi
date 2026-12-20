@@ -48,7 +48,7 @@ def test_circle_header_stays_on_best_while_details_and_download_follow_selection
         assert.match(results(html),/2.635983084919/)
         assert.match(results(html),/2.635982600/)
         assert.match(results(html),/0.000018396%/)
-        assert.match(results(html),/与 BKS 仅六位一致，未达标/)
+        assert.match(results(html),/与 BKS 按六位小数显示一致，未达标/)
         assert.match(results(html),/原记录保留 P00/)
         assert.match(results(html),/开发集 1 例，无独立测试集，泛化未验证/)
         assert.equal([...html.matchAll(/data-explore=/g)].length,4)
@@ -82,8 +82,8 @@ def test_circle_header_stays_on_best_while_details_and_download_follow_selection
         assert.doesNotMatch(datasetResults(missingRows,rows[1],'实验最佳','未验证'),/开发集 1 例/)
         const benchmark=ev=>datasetResults(record,{id:'P01',evaluation:ev},'实验最佳','未验证')
         const boundary=0.00002218978578984219
-        assert.match(benchmark(evaluation(.04,2.6359825,boundary)),/与 BKS 仅六位一致，未达标/)
-        assert.doesNotMatch(benchmark(evaluation(.04,2.6359825,boundary+1e-19)),/仅六位一致/)
+        assert.match(benchmark(evaluation(.04,2.6359825,boundary)),/与 BKS 按六位小数显示一致，未达标/)
+        assert.doesNotMatch(benchmark(evaluation(.04,2.6359825,boundary+1e-19)),/按六位小数显示一致/)
         assert.match(benchmark(evaluation(.04,bks,0)),/达到 BKS/)
         assert.match(benchmark(evaluation(.04,bks+1e-9)),/超过 BKS/)
         const failed=details(render(rows[3]))
@@ -233,7 +233,7 @@ def test_blind_max_and_historical_gap_render_the_same_outcome_without_mixing_sco
         const result=(r,g)=>datasetResults(r,{id:'P01',evaluation:ev(r.config.direction,1,g)},'','')
         for(const r of [old,blind]) {
           assert.match(result(r,0),/ · 达到 BKS/)
-          assert.match(result(r,1e-16),/与 BKS 仅六位一致，未达标/)
+          assert.match(result(r,1e-16),/与 BKS 按六位小数显示一致，未达标/)
           assert.match(result(r,-1e-16),/超过 BKS/)
         }
         const atLimit=(r,target,gap)=>targetResult({...r,strategy:{target}},
@@ -261,4 +261,30 @@ def test_blind_max_and_historical_gap_render_the_same_outcome_without_mixing_sco
         text=True,
         check=True,
         timeout=10,
+    )
+
+
+def test_reviewed_solution_badge_only_follows_the_verified_best():
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=r"""
+        import assert from 'node:assert/strict'
+        import {candidateCheck} from './web/preflight.js'
+        const evaluation={valid:true,metrics:{value:4},
+          artifacts:{feasibility:{checked:true,passed:true}}}
+        const solutionReview={version:'P07',metric:'value',saved:4,recheck:4,rerun:3}
+        const r={status:'completed',config:{},best:'P07',solutionReview}
+        const render=(record=r,result=evaluation,id='P07')=>candidateCheck(record,{id,evaluation:result})
+        assert.match(render(),/可行解[\s\S]*保存解已独立复核/)
+        assert.match(render({...r,status:'stopped'}),/可行解/)
+        for(const change of [{version:'P08'},{metric:'missing'},{recheck:3},{saved:5},{rerun:null}])
+          assert.doesNotMatch(render({...r,solutionReview:{...solutionReview,...change}}),/>可行解</)
+        for(const change of [{solutionReview:null},{status:'running'},{best:'P06'}])
+          assert.doesNotMatch(render({...r,...change}),/>可行解</)
+        assert.doesNotMatch(render(r,evaluation,'P06'),/>可行解</)
+        for(const change of [{valid:false},{metrics:{value:3}},{artifacts:{}},{searchGuard:{}}])
+          assert.doesNotMatch(render(r,{...evaluation,...change}),/>可行解</)
+        """,
+        text=True,
+        check=True,
     )

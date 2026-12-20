@@ -169,11 +169,13 @@ export function datasetResults(record,winner,label,status,compact=false) {
     const e=winner.evaluation, bks=reference(record.baseline)
     const gap=packingGap(record,e)
     const threshold=sixPlaceGap(bks)
+    const sum=radiusSum(e)
+    const precise=Number.isFinite(sum) && Number(sum.toFixed(9))===sum?sum.toFixed(9):sum
     const attainment=gap==null?'无已验证的布局':gap<0?'超过 BKS':gap===0?'达到 BKS':
-      threshold!=null && gap<=threshold?'与 BKS 仅六位一致，未达标':'未达到 BKS'
+      threshold!=null && gap<=threshold?'与 BKS 按六位小数显示一致，未达标':'未达到 BKS'
     const kept=record.status!=='running' && record.selected && record.selected!==winner.id
     return `<h3>开发最佳 ${h(winner.id)} · ${attainment}</h3>
-      ${gap!=null?`<p>半径总和 <b>${radiusSum(e).toFixed(9)}</b>，距已知最佳值 ${bks.toFixed(12)} 的差距为 ${gapText(gap)}。BKS 尚无最优性证明。</p>`:''}
+      ${gap!=null?`<p>半径总和 <b>${h(precise)}</b>，距已知最佳值 ${bks.toFixed(12)} 的差距为 ${gapText(gap)}。BKS 尚无最优性证明。</p>`:''}
       <p class="note">${kept?'原记录保留 '+h(record.selected)+'，开发最佳未作为正式推荐。':''}开发集 1 例，无独立测试集，泛化未验证。</p>`
   }
   const {test,comparable,dev,held,totalDistance,alreadyRate,rate}=datasetComparison(record,winner)

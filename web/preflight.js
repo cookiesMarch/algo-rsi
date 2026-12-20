@@ -38,6 +38,13 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
     return verified(host.passed,source+'。'+(host.checks??[]).join('、'))
   }
   const checked=artifact?.checked===true && typeof artifact.passed==='boolean'
+  const review=record.solutionReview
+  if (checked && artifact.passed && evaluation.valid===true && !evaluation.searchGuard &&
+      ['completed','stopped'].includes(record.status) && review && review.version===id &&
+      id===record.best && typeof review.metric==='string' && review.metric &&
+      [review.saved,review.recheck,review.rerun].every(Number.isFinite) &&
+      review.saved===review.recheck && evaluation.metrics?.[review.metric]===review.saved)
+    return verified(true,'保存解已独立复核，评测器检查通过。重跑结果见最终结果。')
   if (checked && (record.trustedBenchmark || record.userRules) && !evaluation.searchGuard &&
       (evaluation.valid || !artifact.passed) && proof?.version!==1) {
     const origin=record.trustedBenchmark?'固定校验器复核':'按用户规则'
