@@ -31,6 +31,7 @@ from . import (
     history,
     intake,
     overview,
+    quickstart,
     recheck,
     scope,
     search,
@@ -392,6 +393,7 @@ class Projects:
     def local_action(self, path, body, *, comparison=None):
         if path == "inspect":
             self.snapshot = self.reused = None
+            preset = None
             if body.keys() == {"reuse"}:
                 record, files = frozen.original(self.folder(body["reuse"]))
                 meta = frozen.draft(record, files)
@@ -402,6 +404,7 @@ class Projects:
             else:
                 raise self.problem(400, "请选择项目或本地文件夹")
             if "reuse" not in body:
+                files, preset = quickstart.unwrap(files)
                 meta = intake.inspect(files)
             self.snapshot = (meta["snapshot"], files)
             native = gh_study.registered(files, meta["config"])
@@ -413,6 +416,8 @@ class Projects:
                 if native or timed.matches(files, meta["config"])
                 else environment.fixed_seconds(files),
             }
+            if preset:
+                result["quickstart"] = preset
             if frozen.designer_local(files):
                 result["designerLocal"] = True
                 if message := frozen.block_reason(files, meta["config"]):

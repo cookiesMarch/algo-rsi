@@ -127,9 +127,12 @@ export function configure({bounds,maxCalls}) {
     }
     // Imported strategies are input to a new draft, never an authorization.
     field('limit').value=project?(project.limit??''):2
-    field('patience').value=0
-    field('iterations').value=''
-    for (const key of populationFields) field(key).value=''
+    const initial=project?.quickstart?project.strategy:null
+    field('patience').value=initial?.patience??0
+    for (const key of ['iterations',...populationFields]) {
+      field(key).value=initial?.[key]??''
+      if (initial?.[key]!=null) overrides.add(key)
+    }
     update()
   }
   function derive(cap) {

@@ -418,8 +418,10 @@ function setup(meta,{skipped,editing=false}={}) {
   $('#source-options').open=!config.entry || !config.development || !config.evaluator
   if (!editing) $('#advanced').open=false
   configureSolve(meta.fixedSeconds,config.solverSeconds)
+  const settings=meta.nativeSearch??(meta.reused?{strategy:meta.reuse.strategy,reused:true}:null)
+  const quickstart=!meta.reused && meta.quickstart
   $('#strategy').dispatchEvent(new CustomEvent('strategy:project',{
-    detail:{settings:meta.nativeSearch??(meta.reused?{strategy:meta.reuse.strategy,reused:true}:null),editing}
+    detail:{settings:quickstart?{...settings,...quickstart,quickstart:true}:settings,editing}
   }))
   updateDatasets()
   state.selected=new Set(initialTargets(meta,editing))
@@ -579,7 +581,7 @@ async function plan() {
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
     throw Error(`评测器实际返回的主分方向为 ${result.baseline.direction}，与实验定义冲突`)
   if (!result.baseline.valid || !Number.isFinite(result.baseline.score)) throw Error('请检查基线评测结果')
-  const originalStrategy=state.meta.reuse?.strategy??state.meta.nativeSearch?.strategy
+  const originalStrategy=state.meta.reuse?.strategy??state.meta.quickstart?.strategy??state.meta.nativeSearch?.strategy
   state.plan={...request,...result,selftest:testReport(),originalStrategy}
   updateSelftestGate()
   state.last=remember(state.plan)

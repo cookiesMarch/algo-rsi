@@ -1,0 +1,64 @@
+"""The verified starter budgets use the same strategy form as other imports."""
+
+import subprocess
+from pathlib import Path
+
+
+def test_verified_starter_budgets_prefill_and_allow_edits():
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=r"""
+        import assert from 'node:assert/strict'
+        import {readFileSync} from 'node:fs'
+        import {configure,strategyInput} from './web/strategy.js'
+
+        const load=name=>JSON.parse(readFileSync('examples/budgets/'+name+'.json','utf8'))
+        const budgets=['circle','vrptw'].map(load)
+        const bounds=Object.fromEntries(Object.keys(budgets[0].strategy).map(k=>[k,[0,3600]]))
+        const fields={}, events={}
+        const field=id=>fields['#'+id]
+        globalThis.document={querySelector:key=>fields[key]}
+        fields['#strategy']={dataset:{qualitySearch:''},addEventListener:(type,listener)=>events[type]=listener}
+        for (const id of [...Object.keys(bounds),'limit','attempt-hint','proportions','preview','advanced','solverSeconds']) {
+          fields['#'+id]={id,value:'',get valueAsNumber(){return this.value===''?NaN:Number(this.value)},
+            classList:{toggle(){}}}
+        }
+        const open=(settings,editing=false)=>events['strategy:project']({detail:{settings,editing}})
+        const edit=(id,value)=>{
+          field(id).value=value
+          events.input({target:field(id)})
+        }
+        configure({bounds,maxCalls:1000})
+
+        for (const budget of budgets) {
+          const settings={...budget,quickstart:true,maxCalls:100,maxIterations:100}
+          open(settings)
+          assert.deepEqual(strategyInput(),budget.strategy)
+          assert.equal(field('limit').valueAsNumber,budget.limit)
+          assert.equal(field('limit').max,100)
+          events['strategy:solve']({})
+          assert.deepEqual(strategyInput(),budget.strategy)
+          edit('limit',4)
+          edit('seconds',600)
+          edit('population',17)
+          assert.deepEqual(strategyInput(),{...budget.strategy,seconds:600,population:17})
+          assert.match(field('attempt-hint').textContent,/最多 4 轮/)
+          open(structuredClone(settings),true)
+          assert.equal(field('limit').valueAsNumber,4)
+          assert.equal(strategyInput().population,17)
+        }
+
+        open({limit:60,strategy:{...budgets[1].strategy,seconds:900}})
+        assert.equal(field('limit').valueAsNumber,60)
+        assert.equal(strategyInput().iterations,60)
+        assert.equal(strategyInput().seconds,900)
+        open(null)
+        assert.equal(field('limit').valueAsNumber,2)
+        assert.equal(strategyInput().target,null)
+        assert.equal(strategyInput().iterations,2)
+        """,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        timeout=10,
+    )
