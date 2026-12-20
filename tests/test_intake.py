@@ -270,3 +270,57 @@ def test_dynamic_direction_conflict_requires_new_preflight(tmp_path):
     assert result["baseline"]["score"] == 12
     assert result["baseline"]["direction"] == "max"
     assert app.projects.active is None and not app.projects.root.exists()
+
+
+def test_entry_options_exclude_helpers_and_respect_configured_public_contracts():
+    files = starter()
+    files["solver.py"] += """
+from helper import prepare
+def internal(x): return prepare(x)
+def alternative(payload, *, mode=0): return internal(payload)
+def wrong(x, y): return x+y
+"""
+    files["helper.py"] = "def prepare(x): return x"
+    files["judge.py"] += """
+def invalid(message, *, checked=True): return False
+def other(run, data): return evaluate(run, data)
+"""
+    meta = intake.inspect(files)
+    assert meta["intake"]["entryOptions"] == {
+        "entry": ["solver.py:solve", "solver.py:alternative"],
+        "evaluator": ["judge.py:evaluate", "judge.py:other"],
+    }
+    assert meta["config"]["entry"] == "solver.py:solve"
+    assert meta["config"]["evaluator"] == "judge.py:evaluate"
+
+
+@pytest.mark.parametrize(
+    "cli_args, imports, target",
+    [
+        ("", "import scorecard", "scorecard.score"),
+        ("argv=None", "from scorecard import score", "score"),
+    ],
+)
+def test_entry_options_keep_cli_called_solver_and_external_judge_wrapper(
+    cli_args, imports, target
+):
+    files = {
+        "solver.py": (
+            "def dispatch(problem): return problem['n']\n"
+            f"def cli({cli_args}): print(dispatch({{'n':1}}))\n"
+        ),
+        "judge.py": (
+            f"{imports}\n"
+            f"def evaluate(candidate, cases): return {target}(candidate, cases)"
+        ),
+        "scorecard.py": (
+            "def score(run, data): return dict(valid=True, score=run(data), "
+            "direction='min', metrics={}, feedback='')"
+        ),
+        "dev.json": '{"n": 1}',
+    }
+    meta = intake.inspect(files)
+    assert meta["config"]["entry"] == "solver.py:dispatch"
+    assert meta["config"]["evaluator"] == "judge.py:evaluate"
+    for key in ("entry", "evaluator"):
+        assert meta["config"][key] in meta["intake"]["entryOptions"][key]

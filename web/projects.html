@@ -44,7 +44,7 @@
           <fieldset>
             <div class="settings" id="definition-fields">
               <label for="title">实验名称</label><input type="text" id="title" maxlength="80" required>
-              <label for="description">问题</label>
+              <label for="description">问题描述</label>
               <textarea id="description" rows="3" maxlength="1000" required></textarea>
               <label for="goal">优化目标</label>
               <textarea id="goal" rows="2" maxlength="1000" required></textarea>
@@ -60,11 +60,10 @@
               <div id="dataset-summary"></div>
               <details id="source-options">
                 <summary>输入、求解入口和评测器</summary>
-                <div id="locked-sources" hidden></div>
                 <div class="settings budgets" id="source-fields">
                   <label>求解入口<select id="entry" required></select></label>
-                  <label>固定评测器<select id="evaluator" required></select></label>
-                  <div class="pair">
+                  <label>评测器<select id="evaluator" required></select></label>
+                  <div class="pair" id="source-data">
                     <label>开发集<select id="development" required></select></label>
                     <label>独立测试集（可选）<select id="test"></select></label>
                   </div>

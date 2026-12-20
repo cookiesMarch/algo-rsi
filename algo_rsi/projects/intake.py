@@ -65,43 +65,72 @@ def _manifest(files):
         raise ValueError("rsi.json · " + str(exc).removeprefix("rsi.json ")) from None
 
 
-def _entry(files, entries, conventional, arity):
-    if conventional == "solve":
-        exact = [v for v in entries if v.endswith(":" + conventional)]
-        if exact:
-            return exact[0] if len(exact) == 1 else ""
-    # Arity alone cannot distinguish a judge from a solver helper.
-    fits = []
+def _entry_options(files, entries, raw):
+    """Only suggest public call sites. Official execution locks are applied separately."""
+    choices = {"entry": [], "evaluator": []}
+    judge_files = set()
+    imports = set()
     for path, source in files.items():
         if not path.endswith(".py"):
             continue
+        tree = ast.parse(source)
         modules = {
-            node.name: node
-            for node in ast.parse(source).body
-            if isinstance(node, ast.FunctionDef)
+            node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+        }
+        for stmt in tree.body:
+            if isinstance(stmt, ast.ImportFrom) and stmt.module:
+                imports.update(
+                    f"{stmt.module.replace('.', '/')}.py:{item.name}"
+                    for item in stmt.names
+                )
+        # Only treat a function as internal when another entry candidate
+        # depends on it. A CLI wrapper or a recursive call is not evidence.
+        helpers = {
+            item.func.id
+            for caller in modules.values()
+            if _required(caller.args) in (1, 2)
+            and any(isinstance(n, ast.Return) for n in knowledge._statements(caller))
+            for item in ast.walk(caller)
+            if isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Name)
+            and item.func.id != caller.name
         }
         for node in modules.values():
-            if node.name.startswith("_"):
-                continue
-            key = f"{path}:{node.name}"
-            if key not in entries:
+            ref = f"{path}:{node.name}"
+            if ref not in entries:
                 continue
             args = node.args
-            positional = args.posonlyargs + args.args
-            if conventional == "evaluate":
-                if (
-                    len(positional) >= 2
-                    and _accepts(args, arity)
+            public = not node.name.startswith("_") and node.name not in helpers
+            if _accepts(args, 2) and (
+                raw.get("evaluator") == ref
+                or (
+                    (public or node.name == "evaluate")
                     and _judge_contract(node, modules)
-                ):
-                    fits.append(key)
-            elif (
-                len(positional) == arity
-                and not args.vararg
-                and not args.kwonlyargs
-                and not args.defaults
+                )
             ):
-                fits.append(key)
+                choices["evaluator"].append(ref)
+                judge_files.add(path)
+            elif _accepts(args, 1) and (
+                raw.get("entry") == ref
+                or node.name == "solve"
+                or (public and _required(args) == 1)
+            ):
+                choices["entry"].append(ref)
+    for key, name in (("entry", "solve"), ("evaluator", "evaluate")):
+        choices[key] = [
+            ref
+            for ref in choices[key]
+            if ref == raw.get(key)
+            or ref.endswith(":" + name)
+            or (
+                ref not in imports
+                and (key != "entry" or ref.partition(":")[0] not in judge_files)
+            )
+        ]
+    return choices
+
+
+def _entry(fits, conventional):
     exact = [v for v in fits if v.endswith(":" + conventional)]
     if exact:
         return exact[0] if len(exact) == 1 else ""
@@ -144,20 +173,26 @@ def _judge_contract(node, modules):
                 return True
             if (
                 isinstance(value, ast.Call)
-                and isinstance(value.func, ast.Name)
-                and value.func.id in modules
                 and not value.keywords
                 and all(isinstance(arg, ast.Name) for arg in value.args)
                 and [arg.id for arg in value.args] == args
             ):
-                pending.append(modules[value.func.id])
+                if isinstance(value.func, ast.Name) and value.func.id in modules:
+                    pending.append(modules[value.func.id])
+                elif isinstance(value.func, (ast.Attribute, ast.Name)):
+                    # Both import styles can forward the complete contract.
+                    return True
     return False
+
+
+def _required(args):
+    return len(args.posonlyargs) + len(args.args) - len(args.defaults)
 
 
 def _accepts(args, count):
     positional = len(args.posonlyargs) + len(args.args)
     return (
-        positional - len(args.defaults) <= count
+        _required(args) <= count
         and (positional >= count or args.vararg is not None)
         and None not in args.kw_defaults
     )
@@ -245,9 +280,10 @@ def inspect(files):
     def issue(key, reason):
         issues.append({"field": key, "message": reason})
 
+    options = _entry_options(files, meta["entries"], raw)
     for key, fn, n in (("entry", "solve", 1), ("evaluator", "evaluate", 2)):
         if key not in raw:
-            cfg[key] = _entry(files, meta["entries"], fn, n)
+            cfg[key] = _entry(options[key], fn)
         ref = cfg[key]
         if ref and ref not in meta["entries"]:
             issue(key, f"rsi.json · {key} 找不到 {ref[:70]}，请重新选择函数")
@@ -347,6 +383,7 @@ def inspect(files):
         "intake": {
             "version": 1,
             "configured": sorted(raw),
+            "entryOptions": options,
             "scoreDirections": by_entry,
             "metrics": list(dict.fromkeys(metrics))[:24],
             "constraints": info["constraints"],

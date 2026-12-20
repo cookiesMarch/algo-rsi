@@ -379,7 +379,6 @@ export function focusReviewField(key) {
   }
   const el=document.getElementById(key)
   if (!el) return
-  if (el.disabled && $('#source-fields').hidden) return focusReviewField('locked-sources')
   if (el.hidden) return
   const disclosure=el.closest?.('details')
   if (disclosure) disclosure.open=true
@@ -389,20 +388,16 @@ export function focusReviewField(key) {
 }
 
 export function dependencyNotice(meta) {
-  const env=meta.intake?.environment
-  if (env?.error) return env.error
-  if (!env?.dependencies.length) return ''
-  return (meta.nativeSearch?'使用已登记的隔离环境 · ':'允许 uv 从本机缓存离线安装 · ')+env.dependencies.join('、')
+  return meta.intake?.environment?.error || ''
 }
 
 function setupTrust(meta) {
-  const notice=dependencyNotice(meta)
-  const error=meta.intake?.environment?.error || ''
+  const error=dependencyNotice(meta)
   $('#trusted').checked=false
   $('#trusted').setCustomValidity(error)
   for (const box of [$('#dependencies'),$('#trial-dependencies')]) {
-    box.hidden=!notice
-    box.textContent=notice
+    box.hidden=!error
+    box.textContent=error
     if (error) box.setAttribute('role','alert')
     else box.removeAttribute('role')
   }
@@ -413,7 +408,7 @@ function dependencies() {
   const env=state.meta.intake?.environment
   if (env?.error) throw Error(env.error)
   if (!env?.dependencies.length) return {}
-  if (!$('#trusted').checked) throw Error('请先授权本机隔离运行并确认所列依赖')
+  if (!$('#trusted').checked) throw Error('请先授权本机隔离运行')
   return {approvedDependencies:env.dependencies}
 }
 
@@ -465,15 +460,20 @@ export function initialTargets(meta,editing=false) {
 function setup(meta,{skipped,editing=false}={}) {
   state.confirmedStage=null
   setCheckMode('auto')
-  const {config,entries,files}=meta
+  const {config,files}=meta
   meta.inspectionConfig??=config
   const names=Object.keys(files).sort()
   const data=meta.reused?[config.development,config.test].filter(Boolean):names.filter(name=>name!=='rsi.json' && name!=='rsi-checks.json' && /\.(json|csv)$/i.test(name))
   const fill=(key,items,empty='请选择')=>{
     $('#'+key).innerHTML=option('',empty)+items.map(x=>option(x,x)).join('')
   }
-  fill('entry',entries)
-  fill('evaluator',entries)
+  meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
+  const fixed=meta.reused || meta.bound || lockedExecution(meta)
+  for (const key of ['entry','evaluator']) {
+    const items=fixed?[config[key]].filter(Boolean):meta.intake?.entryOptions?.[key]??[]
+    if (fixed) $('#'+key).innerHTML=items.map(x=>option(x,x)).join('')
+    else fill(key,items)
+  }
   fill('development',data)
   fill('test',data,'仅用开发集')
   for (const key of configFields) {
@@ -481,15 +481,8 @@ function setup(meta,{skipped,editing=false}={}) {
     el.value=meta.draft?.[key]??config[key]??''
     delete el.dataset.edited
   }
-  meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
-  for (const key of ['entry','evaluator','development','test']) {
-    $('#'+key).disabled=meta.reused || meta.bound || lockedExecution(meta)
-  }
   if (!editing) $('#constraint-options').open=false
-  const fixed=$('#entry').disabled
-  $('#source-fields').hidden=fixed
-  $('#locked-sources').hidden=!fixed
-  $('#locked-sources').textContent=fixed?'求解入口 '+config.entry+' · 评测器 '+config.evaluator:''
+  $('#source-data').hidden=fixed
   if (!Array.isArray(config.targets) || !config.guards || typeof config.guards!=='object' ||
       Array.isArray(config.guards)) throw Error('请检查 rsi.json 的 targets 和 guards')
   const searchGuards=Object.hasOwn(config,'searchGuards')?config.searchGuards:{}
@@ -1041,8 +1034,9 @@ form.addEventListener('change',({target})=>{
   if (['entry','direction','development','evaluator','test'].includes(target.id)) state.last=null
   if (['development','test'].includes(target.id)) updateDatasets()
   if (target.id==='direction') syncDirection()
-  if (target.id==='evaluator') {
-    showScoreRule(state.meta)
+  if (target.id==='entry'||target.id==='evaluator') {
+    if (target.id==='evaluator') showScoreRule(state.meta)
+    else syncDirection()
     protectJudge()
     syncReview()
   }

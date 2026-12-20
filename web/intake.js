@@ -125,7 +125,7 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
   const pending=locked?[]:['entry','development','dependencies','evaluator','constraints','direction','goal','scope','test','description']
     .filter(field=>field==='constraints'?needsRules:issues.has(field)).slice(0,2)
   const canDesign=current.entry&&current.development&&!issues.has('entry')&&!issues.has('development')&&!issues.has('dependencies')
-  const hasJudgeCandidate=(meta.entries??[]).some(entry=>entry.split(':')[0]!==current.entry.split(':')[0])
+  const hasJudgeCandidate=(data.entryOptions?.evaluator??meta.entries??[]).some(entry=>entry.split(':')[0]!==current.entry.split(':')[0])
   const evidenceIsCurrent=current.evaluator && isOriginal('evaluator')
   const direction=scoreLabel[current.direction]??'待确认方向'
   const expression=evidenceIsCurrent?facts.find(f=>f.kind==='fact'&&f.text.startsWith('评分表达式 · '))?.text.split(' · ').slice(1).join(' · '):''

@@ -166,8 +166,8 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         const intake={environment:{dependencies:['p==1','q==2']}}
         assert.equal(dependencyNotice({}),'')
         assert.equal(dependencyNotice({intake:{environment:{dependencies:[]}}}),'')
-        assert.match(dependencyNotice({intake}),/离线安装.*p==1、q==2/)
-        assert.match(dependencyNotice({intake,nativeSearch:{}}),/登记.*p==1、q==2/)
+        assert.equal(dependencyNotice({intake}),'')
+        assert.equal(dependencyNotice({intake,nativeSearch:{}}),'')
         assert.equal(dependencyNotice({intake:{environment:{error:'bad'}}}),'bad')
         focusReviewField('dependencies')
         assert.deepEqual(trace.map(entry=>entry[1]),['trusted','trusted'])
