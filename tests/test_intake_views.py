@@ -35,7 +35,7 @@ def test_import_readout_uses_current_fields_and_prioritizes_missing_rules(tmp_pa
         const missing=intakeSummary(plain,plain.config)
         assert.match(missing,/solver\.py:solve/)
         assert.match(missing,/dev\.json/)
-        assert.match(missing,/怎样为输出计算主分？/)
+        assert.match(missing,/怎样计算目标函数值？/)
         assert.match(missing,/哪些输出必须判为无效？/)
         assert.equal((missing.split('<details')[0].match(/<li>/g)||[]).length,2)
         assert.match(missing,/data-intake="assist">设计评测规则/)
@@ -85,13 +85,13 @@ def test_score_rule_is_about_main_score_and_switches_with_judge():
         }}
         const meta={config,intake}
         assert.equal(scoreRule(meta,'j.py:gap').value,'min')
-        assert.match(scoreRule(meta,'j.py:gap').message,/主分越低越好/)
+        assert.equal(scoreRule(meta,'j.py:gap').message,'')
         assert.equal(scoreRule(meta,'j.py:value').value,'max')
         assert.equal(scoreRule(meta,'j.py:variable').value,'')
         assert.equal(scoreRule(meta,'j.py:unknown').value,'')
         const conflict={...meta,config:{...config,direction:'max'}}
         assert.equal(scoreRule(conflict,'j.py:gap').value,'')
-        assert.match(scoreRule(conflict,'j.py:gap').message,/越高.*越低.*确认/)
+        assert.match(scoreRule(conflict,'j.py:gap').message,/最大化.*最小化.*确认/)
         assert.equal(scoreRule({...meta,bound:true},'j.py:gap').value,'min')
         """,
     )

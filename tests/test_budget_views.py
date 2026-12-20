@@ -169,7 +169,7 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         assert.equal(nodes['#limit'].max,search.maxCalls)
         assert.equal(nodes['#limit'].value,2)
         assert.equal(strategyInput().iterations,2)
-        assert.equal(label.firstChild.textContent,'目标分数')
+        assert.equal(label.firstChild.textContent,'目标函数值')
     """)
 
 

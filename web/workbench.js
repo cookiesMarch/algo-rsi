@@ -117,7 +117,7 @@ export function steps(stage, available, reason='') {
   return '<ol class="flow" aria-label="实验步骤">'+names.map((name,i)=>{
     const current=i===stage?' aria-current="step"':''
     if (!available) return '<li'+current+'>'+name+'</li>'
-    const disabled=available.includes(i)?'':' disabled aria-describedby="stage-availability"'
+    const disabled=available.includes(i)?'':reason?' disabled aria-describedby="stage-availability"':' disabled'
     return `<li${current}><button type="button" data-stage="${i}"${disabled}>${name}</button></li>`
   }).join('')+'</ol>'+(reason?`<p id="stage-availability" class="note">${h(reason)}</p>`:'')
 }

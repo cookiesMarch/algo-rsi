@@ -152,25 +152,25 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         })
         globalThis.document={
           body:node('body'), addEventListener(){},
+          getElementById(key){return this.querySelector('#'+key)},
           querySelector(selector){
-            if(!nodes.has(selector) && selector!=='#approve-deps') nodes.set(selector,node(selector.slice(1)))
+            if(!nodes.has(selector)) nodes.set(selector,node(selector.slice(1)))
             return nodes.get(selector)??null
           }
         }
         globalThis.location={search:'',pathname:'/projects'}
         globalThis.fetch=()=>new Promise(()=>{})
         globalThis.setInterval=()=>0
-        const {focusReviewField,initialTargets,readGuards,datasetSummary}=await import('./web/projects.js')
+        const {focusReviewField,initialTargets,readGuards,datasetSummary,dependencyNotice}=await import('./web/projects.js')
 
+        const intake={environment:{dependencies:['p==1','q==2']}}
+        assert.equal(dependencyNotice({}),'')
+        assert.equal(dependencyNotice({intake:{environment:{dependencies:[]}}}),'')
+        assert.match(dependencyNotice({intake}),/离线安装.*p==1、q==2/)
+        assert.match(dependencyNotice({intake,nativeSearch:{}}),/登记.*p==1、q==2/)
+        assert.equal(dependencyNotice({intake:{environment:{error:'bad'}}}),'bad')
         focusReviewField('dependencies')
-        assert.equal(nodes.get('#dependencies').tabIndex,-1)
-        assert.deepEqual(trace.splice(0),[
-          ['scroll','dependencies',{block:'center'}],
-          ['focus','dependencies',{preventScroll:true}]
-        ])
-        nodes.set('#approve-deps',node('approve-deps'))
-        focusReviewField('dependencies')
-        assert.deepEqual(trace.map(entry=>entry[1]),['approve-deps','approve-deps'])
+        assert.deepEqual(trace.map(entry=>entry[1]),['trusted','trusted'])
 
         trace.length=0
         focusReviewField('scope')
@@ -184,16 +184,22 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         assert.doesNotMatch(datasetSummary({config},config),/个实例/)
         assert.doesNotMatch(datasetSummary(locked,{...config,development:'other.json'}),/个实例/)
         assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
+        assert.deepEqual(readGuards({config,fixedSeconds:200},true),{guards,searchGuards})
         const row=(input,search,test)=>({querySelector:key=>({
           value:{input,'[data-guard-stage=search]':search,'[data-guard-stage=test]':test}[key]})})
         const rows=[row('qty','min','max')]
-        nodes.set('#guards',{children:rows})
+        nodes.set('#guards',{...node('guards'),children:rows})
+        focusReviewField('searchGuards')
+        assert.equal(nodes.get('#advanced').open,true)
+        assert.equal(nodes.get('#guard-settings').open,true)
+        nodes.get('#advanced').open=nodes.get('#guard-settings').open=false
         const edited=readGuards(inspected,true)
         assert.equal(edited.searchGuards.qty,'min')
         assert.equal(edited.guards.qty,'max')
         rows.push(row('qty','','min'))
         assert.throws(()=>readGuards(inspected,true),/重复/)
         assert.equal(nodes.get('#guard-settings').open,true)
+        assert.equal(nodes.get('#advanced').open,true)
         assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
         assert.deepEqual(initialTargets(inspected),[])
         assert.deepEqual(initialTargets({...inspected,config:{...inspected.config,evaluator:''}}),[])

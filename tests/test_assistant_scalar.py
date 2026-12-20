@@ -35,7 +35,7 @@ def test_scalar_template_and_expected_results():
         assert.deepEqual(scalarReview(edited,plan),{description:edited.description,inferred:false,changes:[
           {label:'优化目标',previous:edited.goal},
           {label:'硬约束',previous:edited.constraints},
-          {label:'评分方向',previous:'越高越好'},
+          {label:'优化方向',previous:'最大化'},
         ]})
         assert.deepEqual(plan.checks.map(({outputs,score})=>[outputs,score]),[[[2,-1],9],[[null],null]])
         assert.throws(()=>scalarPlan(data,{...rules,lower:'not-a-field'}),/请选择/)

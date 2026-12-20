@@ -102,7 +102,7 @@ function suggestionRow(row) {
     <label>示例名称<input data-test-name type="text" maxlength="64" value="${h(row.name)}"></label>
     <label>模拟求解输出<input data-test-outputs type="text" spellcheck="false" value="${h(JSON.stringify(row.outputs))}"></label>
     <label>预期结果<select data-test-result>${option('score','通过并得分',rejects?'reject':'score')}${option('reject','拒绝',rejects?'reject':'score')}</select></label>
-    <label data-test-score-field ${rejects?'hidden':''}>预期分数<input data-test-score type="number" step="any" value="${h(row.score)}" ${rejects?'disabled':''}></label>
+    <label data-test-score-field ${rejects?'hidden':''}>预期目标函数值<input data-test-score type="number" step="any" value="${h(row.score)}" ${rejects?'disabled':''}></label>
     ${row.case==null?'':`<details data-fixture-case><summary>此示例的输入数据</summary>
       <label>合成输入<textarea data-test-case spellcheck="false" rows="3">${h(JSON.stringify(row.case,null,2))}</textarea></label>
     </details>`}
@@ -125,7 +125,7 @@ function readSuggestion(row) {
   const field = row.querySelector('[data-test-score]')
   const score = rejects ? null : field.valueAsNumber
   if (!rejects) {
-    if (!Number.isFinite(score)) throw Error(name+'：请填写有限的预期分数。')
+    if (!Number.isFinite(score)) throw Error(name+'：请填写有限的预期目标函数值。')
     checkNumber(field.value,true)
   }
   const example={name,outputs,score}
@@ -153,7 +153,7 @@ export function offerTests(container, examples, previous = null, keepEditor = fa
 
   editor.hidden = false
   editor.innerHTML = `<h3>核对建议示例</h3>
-    <p>根据已确认的规则核对预期分或拒绝。带合成输入的示例独立运行，其余使用开发集。</p>
+    <p>根据已确认的规则核对预期目标函数值或拒绝条件。带合成输入的示例独立运行，其余使用开发集。</p>
     ${examples.map(suggestionRow).join('')}
     <button type="button" data-adopt-tests>${input.value.trim()?'添加到现有示例':'采用这些示例'}</button>
     <p data-adopt-status role="status"></p>`
@@ -217,7 +217,7 @@ export function mountTests(container, files, run, changed = () => {}) {
   container.innerHTML = `
     <details>
       <summary>评测器自测</summary>
-      <p>用指定输入和模拟求解输出检查评测器。填写预期主分，或选择应拒绝的反例。</p>
+      <p>用指定输入和模拟求解输出检查评测器。填写预期目标函数值，或选择应拒绝的反例。</p>
       <section data-test-suggestions hidden></section>
       <details data-test-source>
         <summary>编辑正反例 JSON</summary>

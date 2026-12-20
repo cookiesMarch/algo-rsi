@@ -61,7 +61,6 @@
               <div id="dataset-summary"></div>
               <details id="source-options">
                 <summary>输入、求解入口和评测器</summary>
-                <div id="business-technical" hidden></div>
                 <div id="locked-sources" hidden></div>
                 <div class="settings budgets" id="source-fields">
                   <label>求解入口<select id="entry" required></select></label>
@@ -74,16 +73,17 @@
                 </div>
               </details>
               <small id="waived-check" hidden>已确认无需检查，可在 AI 实验设计师中修改。</small>
-              <small id="score-rule" role="status"></small>
-              <label id="score-choice" hidden>确认评测主分方向<select id="direction" aria-describedby="score-rule">
-                <option value="">请选择</option><option value="min">越低越好</option><option value="max">越高越好</option>
+              <small id="score-rule" role="status" hidden></small>
+              <label id="score-choice" hidden>优化方向<select id="direction" aria-describedby="score-rule">
+                <option value="">请选择</option><option value="min">最小化</option><option value="max">最大化</option>
               </select></label>
-              <div id="observed"></div>
+
               <div id="guard-hint" role="status" hidden></div>
               <details id="guard-settings"><summary>编辑保护指标 <span id="guard-count"></span></summary>
                 <div id="guards"></div>
                 <button type="button" class="link" data-act="add">添加指标</button>
                 <small>搜索和独立复评分别与各自数据上的原始基线比较。</small>
+                <small id="observed" hidden></small>
               </details>
             </div>
             <div id="scope">
@@ -102,12 +102,11 @@
                 <small>选择不重叠的模块、函数或代码块，最多 16 处。未选代码保持不变。</small>
               </details>
             </div>
-            <div id="dependencies" hidden></div>
             <div id="judge-tests"></div>
             <div id="strategy" data-quality-search></div>
           </fieldset>
           <div id="launch">
-            <label class="trust"><input type="checkbox" id="trusted" required>我已核对并信任这些文件，允许在本机隔离运行。</label>
+            <label class="trust"><input type="checkbox" id="trusted" autocomplete="off" required>我信任项目文件，允许在本机隔离运行。<span id="dependencies" hidden></span></label>
             <p id="selftest-gate" role="status" hidden></p>
             <button type="submit" class="primary" id="plan">预检并评测基线</button>
           </div>
@@ -122,6 +121,7 @@
   <dialog id="trust-review" aria-labelledby="trial-title">
     <h2 id="trial-title">在本机试跑</h2>
     <p>将隔离运行本次选定的求解器和评测器，只使用开发集。请确认信任这些文件。</p>
+    <p id="trial-dependencies" hidden></p>
     <form method="dialog" class="actions"><button class="secondary">返回检查</button>
       <button type="button" class="primary" id="trust-trial">信任文件并预检</button></form>
   </dialog>

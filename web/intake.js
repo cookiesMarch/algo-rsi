@@ -2,7 +2,7 @@ import {businessGuards,h,metricLabels as labels,metricName} from './ui.js'
 import {showIntake} from './assistant.js'
 
 const action=(key,text,cls='secondary')=>`<button type="button" class="${cls}" data-intake="${h(key)}">${h(text)}</button>`
-const titles={entry:'求解入口',evaluator:'评测器',development:'开发集',test:'独立测试集',direction:'评分方向',
+const titles={entry:'求解入口',evaluator:'评测器',development:'开发集',test:'独立测试集',direction:'优化方向',
   scope:'修改范围',dependencies:'项目依赖',description:'问题描述',goal:'优化目标'}
 
 // Only read the exact offending local file, never a sample from a dataset.
@@ -36,6 +36,9 @@ export function reportIssue(message,files,retry) {
 
 export {metricName}
 
+// Registered runtimes bind the executable definition, including both guard maps.
+export const lockedExecution=meta=>!!meta?.nativeSearch || meta?.fixedSeconds!=null
+
 function rulesEditor(metrics) {
   if(!metrics.length)return ''
   return `<details id="local-intent"><summary>补充目标与限制</summary>
@@ -52,7 +55,7 @@ function rulesEditor(metrics) {
 export function reportProject(meta,callback,problem='') {
   const metrics=meta.intake?.metrics??[]
   const tip=problem?`<p role="alert">${h(problem)}</p>`:''
-  const locked=!!meta.nativeSearch || meta.bound
+  const locked=lockedExecution(meta) || meta.bound
   showIntake(`<section class="intake">
       ${tip}
       <div id="intake-summary"></div>
@@ -71,7 +74,7 @@ export function reportProject(meta,callback,problem='') {
 
 const questions={
   entry:'从哪个函数运行求解？',development:'用哪份数据比较方案？',
-  direction:'主分应该越低越好还是越高越好？',evaluator:'怎样为输出计算主分？',
+  direction:'目标函数值需要最大化还是最小化？',evaluator:'怎样计算目标函数值？',
   constraints:'哪些输出必须判为无效？',goal:'这次希望改善什么？',
   description:'需要求解什么问题？',scope:'允许修改哪部分代码？',
   dependencies:'是否已满足项目的运行依赖？',test:'要用哪份独立测试集？',
@@ -81,24 +84,24 @@ const clip=(value,limit=160)=>{
   return text.length>limit?text.slice(0,limit)+'…':text
 }
 const code=value=>`<code>${h(value)}</code>`
-const scoreLabel={min:'越低越好',max:'越高越好'}
+const scoreLabel={min:'最小化',max:'最大化'}
 
 // Direction applies to the evaluator's score, never to a metric named in the goal.
 export function scoreRule(meta,evaluator) {
   const info=meta.intake??{}
   const original=meta.inspectionConfig??meta.config
-  const fixed=meta.nativeSearch || meta.bound || meta.reused
+  const fixed=lockedExecution(meta) || meta.bound || meta.reused
   const configured=original.evaluator===evaluator && info.configured?.includes('direction')?original.direction:''
   const modes=info.scoreDirections?.[evaluator]??[]
   const detected=modes.length===1?modes[0]:''
-  if (!evaluator) return {value:meta.config.direction||'min',message:'评测主分方向将在确认评测方案时确定。'}
-  if (fixed) return {value:meta.config.direction,message:'已固定评测主分，'+scoreLabel[meta.config.direction]+'。'}
+  if (!evaluator) return {value:meta.config.direction||'min',message:''}
+  if (fixed) return {value:meta.config.direction,message:''}
   if (configured && detected && detected!==configured)
     return {value:'',message:`项目配置为${scoreLabel[configured]}，评测器为${scoreLabel[detected]}。请确认，预检将核对实际返回值。`}
-  if (modes.length>1) return {value:'',message:'评测器存在多种方向，请核对实际采用的主分。'}
-  if (!detected&&!configured) return {value:'',message:'未识别到固定主分方向，请核对评测器。'}
+  if (modes.length>1) return {value:'',message:'评测器存在多个优化方向，请确认目标函数值的比较方式。'}
+  if (!detected&&!configured) return {value:'',message:'未识别到优化方向，请核对评测器。'}
   const value=detected||configured
-  return {value,message:`${detected?'评测器':'项目配置'}主分${scoreLabel[value]}，预检时核对。`}
+  return {value,message:''}
 }
 
 export function intakeSummary(meta,current,budget='',rulesVisible=false) {
@@ -113,7 +116,7 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
   for (const field of ['entry','development','evaluator','goal','description','scope']) {
     if (!(field==='scope'?current.targets.length:current[field])&&!issues.has(field)) issues.set(field,'')
   }
-  const locked=!!meta.nativeSearch || meta.bound
+  const locked=lockedExecution(meta) || meta.bound
   const full=meta.nativeSearch?.algorithmMode==='full'
   const needsRules=!current.evaluator
   if (current.direction || needsRules) issues.delete('direction')
@@ -124,7 +127,7 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
   const canDesign=current.entry&&current.development&&!issues.has('entry')&&!issues.has('development')&&!issues.has('dependencies')
   const hasJudgeCandidate=(meta.entries??[]).some(entry=>entry.split(':')[0]!==current.entry.split(':')[0])
   const evidenceIsCurrent=current.evaluator && isOriginal('evaluator')
-  const direction=current.direction==='min'?'越低越好':current.direction==='max'?'越高越好':'待确认方向'
+  const direction=scoreLabel[current.direction]??'待确认方向'
   const expression=evidenceIsCurrent?facts.find(f=>f.kind==='fact'&&f.text.startsWith('评分表达式 · '))?.text.split(' · ').slice(1).join(' · '):''
   const constraints=evidenceIsCurrent?data.constraints:null
   const origin=(key,value)=>{

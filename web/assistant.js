@@ -11,8 +11,8 @@ const solveControl=()=>{
 const objectiveModes={
   quality:{label:'固定时限下的解质量',second:'用什么指标衡量解质量？',direction:'质量指标的方向由评分规则决定。'},
   time:{label:'达到指定质量的时间',first:'哪项质量指标？达标线和比较方向？',second:'未达标时如何计分？',direction:'达标用时通常越短越好。'},
-  gap:{label:'相对参考解的 GAP',first:'参考值是什么？来自哪里？',second:'原质量指标越低还是越高更好？GAP 如何计算？',direction:'计算 GAP 必须有参考值。若主分为相对差距，通常越小越好。'},
-  convergence:{label:'收敛速度',first:'在哪些时间或迭代点观察质量？',second:'如何把轨迹转成主分？',direction:'评测器必须能获取求解轨迹，才可衡量收敛速度。'}
+  gap:{label:'相对参考解的 GAP',first:'参考值是什么？来自哪里？',second:'原质量指标越低还是越高更好？GAP 如何计算？',direction:'计算 GAP 必须有参考值。若目标函数值为相对差距，通常越小越好。'},
+  convergence:{label:'收敛速度',first:'在哪些时间或迭代点观察质量？',second:'如何把轨迹转成目标函数值？',direction:'评测器必须能获取求解轨迹，才可衡量收敛速度。'}
 }
 
 export function objectiveDraft(mode,first,second) {
@@ -24,7 +24,7 @@ export function objectiveDraft(mode,first,second) {
     quality:()=>`在实验设置的单次求解时限内，按以下指标比较解质量：${second.trim()}`,
     time:()=>`比较达到质量标准的用时。达标标准：${first.trim()}。未达标计分：${second.trim()}`,
     gap:()=>`比较相对参考解的 GAP。参考值及来源：${first.trim()}。方向及公式：${second.trim()}`,
-    convergence:()=>`比较收敛速度。轨迹观察点：${first.trim()}。主分计算：${second.trim()}`
+    convergence:()=>`比较收敛速度。轨迹观察点：${first.trim()}。目标函数值计算：${second.trim()}`
   }[mode]()
 }
 
@@ -67,7 +67,7 @@ export function scalarPlan({cases,fields},{kind,lower,upper,target}) {
 export function scalarReview(definition,rule) {
   const changes=[['goal','优化目标'],['constraints','硬约束']].filter(([key])=>
     definition[key] && definition[key]!==rule[key]).map(([key,label])=>({label,previous:definition[key]}))
-  if (definition.direction==='max') changes.push({label:'评分方向',previous:'越高越好'})
+  if (definition.direction==='max') changes.push({label:'优化方向',previous:'最大化'})
   return {description:definition.description||rule.description, inferred:!definition.description,changes}
 }
 
@@ -274,13 +274,13 @@ function definition() {
     (state.turn?`<details><summary>最近对话 · ${state.turn} 轮</summary>${conversation()}</details>`:
       state.designer?'':suggestions())+
     (state.scalarData?`<details><summary>数值输出快捷规则</summary>
-      <p>用开发集字段限定上下界，以逐例绝对误差和作为主分。</p>${button('scalar','设置简易规则')}</details>`:'')+
+      <p>用开发集字段限定上下界，以逐例绝对误差和作为目标函数值。</p>${button('scalar','设置简易规则')}</details>`:'')+
     `<details id="assistant-definition-fields" ${missing&&!state.designer?'open':''}><summary>查看或修改实验定义</summary><div class="assistant-grid">
     ${fields.map(([key,label])=>`<label>${label}<textarea id="assistant-${key}" rows="2" maxlength="1000">${h(key==='soft'?state.soft:d[key])}</textarea></label>`).join('')}
     </div>
-    ${state.designer?'':state.action==='generate'?
-      `<label>新评测主分 <select id="assistant-direction">${option('min','越低越好',d.direction)}${option('max','越高越好',d.direction)}</select></label>`:
-      `<small>评测主分${d.direction==='min'?'越低越好':'越高越好'}</small>`}
+    ${!state.designer&&state.action==='generate'?
+      `<label>优化方向 <select id="assistant-direction">${option('min','最小化',d.direction)}${option('max','最大化',d.direction)}</select></label>`:
+      ''}
     ${state.designer?'':objectiveForm()}
     </details>${scope()}${checkSummary()}${policy()}`+
       (state.designer?designMessage()+attachments():''),
@@ -337,8 +337,8 @@ function attachments() {
 }
 
 function designSummary(definition,previous=definition) {
-  const fields=[['description','问题描述'],['goal','计分规则'],['constraints','硬约束'],['direction','评分方向']]
-  const show=(value,key)=>key==='direction'?(value==='min'?'越低越好':'越高越好'):value
+  const fields=[['description','问题描述'],['goal','计分规则'],['constraints','硬约束'],['direction','优化方向']]
+  const show=(value,key)=>key==='direction'?(value==='min'?'最小化':'最大化'):value
   const stages=[['搜索',state.knowledge.searchGuards],['独立复评',state.knowledge.guards]]
   return `<div class="assistant-decision">
     <strong>${previous===definition?'已确认的评测方案':'建议采用的评测方案'}</strong>

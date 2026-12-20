@@ -3,7 +3,7 @@ import {isNativeStudy,studyScoreLabel} from './gh-results.js'
 
 const labels = {
   iterations:'有效迭代上限', patience:'连续未改善轮数', seconds:'搜索总时长（秒）',
-  target:'目标分数', islands:'岛屿数', population:'种群容量', archive:'精英容量',
+  target:'目标函数值', islands:'岛屿数', population:'种群容量', archive:'精英容量',
   bins:'特征分箱', exploration:'探索 %', exploitation:'精英利用 %', weighted:'加权采样 %',
   migrationInterval:'迁移间隔（代）', migrationRate:'迁移比例 %', seed:'随机种子'
 }

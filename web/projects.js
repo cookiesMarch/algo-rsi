@@ -1,5 +1,5 @@
 import {bindCatalog} from './gallery.js'
-import {reportProject,reportIssue,syncIntake,metricName,scoreRule} from './intake.js'
+import {reportProject,reportIssue,syncIntake,metricName,scoreRule,lockedExecution} from './intake.js'
 import {mountTests,offerTests,resetTests,selftestGateMessage,testExamples,testReport,testsRunning} from './selftest.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
 import {businessGuards, h, icon, option} from './ui.js'
@@ -9,7 +9,7 @@ import {configure,configureSolve} from './strategy.js'
 import {revealSelection} from './lineage.js'
 import {mountExploration,setExplorationTab} from './exploration.js'
 import {versionStory} from './research.js'
-import {problemPresentation,ruleConflict} from './preflight.js'
+import {ruleConflict} from './preflight.js'
 import {mountStudy} from './gh-results.js'
 import {
   choices, planPage, examples, fileTree, guard, ledger, outcome, readFolder,
@@ -67,9 +67,11 @@ async function task(fn) {
     await fn()
   } catch (e) {
     if (fn===plan) {
+      if (/保护指标|指标名|guard/i.test(e.message) && !$('#guard-settings').hidden) openGuards()
+      const mismatch=e.message.match(/评测器实际返回的(?:主分方向|优化方向)为 (min|max)，与实验定义冲突/)
+      if (mismatch) e=new Error('优化方向冲突，评测器实际返回'+(mismatch[1]==='min'?'最小化':'最大化')+'。请核对实验定义与评测器。')
       preflightError(e)
-      const mismatch=e.message.match(/评测器实际返回的主分方向为 (min|max)，与实验定义冲突/)
-      if (mismatch && state.meta && !(state.meta.reused || state.meta.nativeSearch || state.meta.bound)) {
+      if (mismatch && state.meta && !(state.meta.reused || lockedExecution(state.meta) || state.meta.bound)) {
         invalidateTests()
         state.last=null
         showScoreRule(state.meta,false,mismatch[1])
@@ -107,7 +109,7 @@ function targetLabel(id) {
 
 function showTargets() {
   const {meta,file,selected}=state
-  if (meta.bound || meta.nativeSearch) {
+  if (meta.bound || lockedExecution(meta)) {
     const here=[...selected].filter(id=>id.split('#')[0]===file)
     $('#targets').textContent=here.length?'可修改 · '+here.map(targetLabel).join('、'):'只读'
     $('#selection').innerHTML=[...selected].map(id=>
@@ -148,7 +150,7 @@ const formConfig=()=>Object.fromEntries([
 
 function syncVehicleRule(current) {
   const hint=$('#guard-hint')
-  if (state.meta?.nativeSearch) {
+  if (lockedExecution(state.meta)) {
     hint.hidden=true
     return
   }
@@ -167,8 +169,13 @@ function syncVehicleRule(current) {
   return key
 }
 
+function openGuards() {
+  $('#advanced').open=true
+  $('#guard-settings').open=true
+}
+
 export function readGuards(meta,strict=false) {
-  if (meta.nativeSearch) {
+  if (lockedExecution(meta)) {
     const {guards,searchGuards={}}=meta.config
     return {guards,searchGuards}
   }
@@ -179,7 +186,7 @@ export function readGuards(meta,strict=false) {
     const search=row.querySelector('[data-guard-stage=search]').value
     const test=row.querySelector('[data-guard-stage=test]').value
     if (strict && (!name || names.has(name) || (!search&&!test))) {
-      $('#guard-settings').open=true
+      openGuards()
       throw Error(!name || names.has(name)?'指标名不能为空或重复':'请为保护指标选择生效阶段')
     }
     if (!name) continue
@@ -243,7 +250,7 @@ function setGuard(metric,mode,stage) {
   const next=guard(metric,stage==='search'?'':mode,stage==='final'?'':mode)
   if(existing)existing.outerHTML=next
   else $('#guards').insertAdjacentHTML('beforeend',next)
-  $('#guard-settings').open=true
+  openGuards()
   guardCount()
   invalidateTests()
   if (metric==='vehicles' && mode==='min' && stage!=='both') {
@@ -272,7 +279,7 @@ function review(problem='') {
     if (['search','final','both'].includes(key)) return useIntent(key)
     if (key==='preflight') {
       if (!state.selected.size) return focusReviewField('scope')
-      const control=[$('#approve-deps'),$('#trusted')].find(el=>el&&!el.checked)??$('#plan')
+      const control=$('#trusted').checked?$('#plan'):$('#trusted')
       control.scrollIntoView({block:'center'})
       control.focus({preventScroll:true})
       return
@@ -305,31 +312,61 @@ export function focusReviewField(key) {
     input.focus({preventScroll:true})
     return
   }
-  const el=key==='dependencies'?$('#approve-deps')??$('#dependencies'):document.getElementById(key)
+  if (key==='dependencies') key='trusted'
+  if (['guards','searchGuards','guard-settings'].includes(key)) {
+    if ($('#guard-settings').hidden) key='business-guards'
+    else {
+      openGuards()
+      key='guards'
+    }
+  }
+  const el=document.getElementById(key)
   if (!el) return
   if (el.disabled && $('#source-fields').hidden) return focusReviewField('locked-sources')
   if (el.hidden) return
   const disclosure=el.closest?.('details')
   if (disclosure) disclosure.open=true
-  if (el.id==='dependencies'||el.id==='score-rule'||el.id.startsWith('locked-')) el.tabIndex=-1
+  if (['guards','business-guards','score-rule'].includes(el.id)||el.id.startsWith('locked-')) el.tabIndex=-1
   el.scrollIntoView({block:'center'})
   el.focus({preventScroll:true})
+}
+
+export function dependencyNotice(meta) {
+  const env=meta.intake?.environment
+  if (env?.error) return env.error
+  if (!env?.dependencies.length) return ''
+  return (meta.nativeSearch?'使用已登记的隔离环境 · ':'允许 uv 从本机缓存离线安装 · ')+env.dependencies.join('、')
+}
+
+function setupTrust(meta) {
+  const notice=dependencyNotice(meta)
+  const error=meta.intake?.environment?.error || ''
+  $('#trusted').checked=false
+  $('#trusted').setCustomValidity(error)
+  for (const box of [$('#dependencies'),$('#trial-dependencies')]) {
+    box.hidden=!notice
+    box.textContent=notice
+    if (error) box.setAttribute('role','alert')
+    else box.removeAttribute('role')
+  }
+  $('#trust-trial').disabled=!!error
 }
 
 function dependencies() {
   const env=state.meta.intake?.environment
   if (env?.error) throw Error(env.error)
   if (!env?.dependencies.length) return {}
-  if (!$('#approve-deps')?.checked) throw Error('请先确认项目依赖')
+  if (!$('#trusted').checked) throw Error('请先授权本机隔离运行并确认所列依赖')
   return {approvedDependencies:env.dependencies}
 }
 
 function showScoreRule(meta,editing=false,actual=null) {
-  const rule=actual?{value:'',message:`预检返回主分${actual==='min'?'越低越好':'越高越好'}，请核对并重新预检。`}:
+  const rule=actual?{value:'',message:`预检返回的优化方向为${actual==='min'?'最小化':'最大化'}，请核对后重新预检。`}:
     scoreRule(meta,$('#evaluator').value)
   const field=$('#direction')
   const manual=!rule.value
-  $('#score-rule').textContent=rule.message
+  $('#score-rule').hidden=!manual
+  $('#score-rule').textContent=manual?rule.message:''
   $('#score-choice').hidden=!manual
   field.required=manual
   field.disabled=!manual
@@ -337,22 +374,16 @@ function showScoreRule(meta,editing=false,actual=null) {
 }
 
 function setupChecks(meta) {
-  const box=$('#dependencies')
-  const env=meta.intake?.environment
-  box.hidden=!env?.dependencies.length&&!env?.error
-  box.innerHTML=env?.error?'<p role="alert">'+h(env.error)+'</p>':
-    box.hidden?'':'<label class="trust"><input type="checkbox" id="approve-deps" required>'+
-      (meta.nativeSearch?'使用已登记的隔离求解环境 ':'允许 uv 在独立环境中离线安装 ')+h(env.dependencies.join('、'))+'</label>'
+  setupTrust(meta)
   const data=meta.intake??{}
   const labels=(data.metrics??[]).map(metricName)
-  $('#observed').hidden=!!meta.nativeSearch
-  $('#observed').innerHTML=(labels.length?'<small>观测指标 · '+h(labels.join('、'))+'</small>':'')+
-    (data.constraints?'<details><summary>已识别的业务约束</summary><p>'+h(data.constraints)+'</p><small>推断依据 · '+h(meta.config.evaluator)+'</small></details>':'')
+  $('#observed').hidden=!labels.length
+  $('#observed').textContent=labels.length?'可用指标 · '+labels.join('、'):''
   const checks=data.examples?.length?{'rsi-checks.json':JSON.stringify(data.examples,null,1)}:meta.files
   mountTests($('#judge-tests'),checks,examples=>{
     if (!$('#trusted').checked) {
       $('#trusted').focus()
-      throw Error('请先在下方确认信任项目文件')
+      throw Error('请先在下方授权本机隔离运行')
     }
     const config=configInput(true)
     if (!config.evaluator) throw Error('请先选择评测器')
@@ -365,7 +396,7 @@ function setupChecks(meta) {
 }
 
 export function initialTargets(meta,editing=false) {
-  if (!editing && !meta.nativeSearch && !meta.intake?.configured?.includes('targets')) return []
+  if (!editing && !lockedExecution(meta) && !meta.intake?.configured?.includes('targets')) return []
   return meta.config.targets.filter(t=>meta.targets.includes(t))
 }
 
@@ -390,13 +421,8 @@ function setup(meta,{skipped,editing=false}={}) {
   }
   meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
   for (const key of ['entry','evaluator','development','test']) {
-    $('#'+key).disabled=meta.reused || meta.bound || !!meta.nativeSearch
+    $('#'+key).disabled=meta.reused || meta.bound || lockedExecution(meta)
   }
-  const projection=problemPresentation(meta)
-  const technical=$('#business-technical')
-  technical.innerHTML=[['输入与输出',projection.interface],['运行条件',projection.restrictions]]
-    .filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+h(value)+'</p>').join('')
-  technical.hidden=!technical.innerHTML
   if (!editing) $('#constraint-options').open=false
   const fixed=$('#entry').disabled
   $('#source-fields').hidden=fixed
@@ -412,15 +438,16 @@ function setup(meta,{skipped,editing=false}={}) {
   if ([...Object.values(config.guards),...Object.values(searchGuards)].some(value=>!['min','max'].includes(value)))
     throw Error('保护指标方向须为 min 或 max')
   const native=!!meta.nativeSearch
-  $('#guards').innerHTML=native?'':[...metricNames].map(name=>guard(name,mode(config.guards,name),mode(searchGuards,name))).join('')
+  const locked=lockedExecution(meta)
+  $('#guards').innerHTML=locked?'':[...metricNames].map(name=>guard(name,mode(config.guards,name),mode(searchGuards,name))).join('')
   $('#guard-settings').open=false
-  $('#guard-settings').hidden=native
+  $('#guard-settings').hidden=locked
   $('#judge-tests').hidden=native
   $('#open-assistant').hidden=native || !!meta.reused
   $('#review-import').hidden=false
   $('#scope-options').open=false
-  $('#scope-options summary').textContent=native||meta.bound?'查看项目源码':'查看或修改范围'
-  $('#scope-options small').hidden=native||meta.bound
+  $('#scope-options summary').textContent=locked||meta.bound?'查看项目源码':'查看或修改范围'
+  $('#scope-options small').hidden=locked||meta.bound
   guardCount()
   $('#paths').innerHTML=fileTree(files)
   $('#file-count').textContent=names.length+' 个文件'+(skipped?'，已跳过 '+skipped+' 项':'')
@@ -444,7 +471,6 @@ function setup(meta,{skipped,editing=false}={}) {
   const first=[...state.selected][0]?.split('#')[0] ?? $('#entry').value.split(':')[0]
   viewFile(meta.assistant?'assistant_judge.py':first || names.find(name=>name.endsWith('.py')) || '')
   protectJudge()
-  $('#trusted').checked=false
   form.hidden=false
   $('#examples').hidden=true
   if ($('#scope-options').open) revealFile()
@@ -520,7 +546,7 @@ function configInput(assistant=false) {
   const config=formConfig()
   const conflict=ruleConflict(state.meta,config)
   if (conflict) throw Error(conflict)
-  if (!config.direction) throw Error('请确认评测主分方向')
+  if (!config.direction) throw Error('请确认优化方向')
   if (!config.entry || !config.development) throw Error('请选择求解入口和开发集')
   if (!assistant && (!config.title || !config.description || !config.goal)) throw Error('请填写名称、问题描述和优化目标')
   if (config.entry.split(':')[0]===config.evaluator.split(':')[0]) throw Error('求解入口和评测器须在不同文件中')
@@ -539,8 +565,8 @@ function configInput(assistant=false) {
 function updateDatasets() {
   const config=state.meta
   const active=!!state.split
-  $('#test').disabled=config.reused || config.bound || !!config.nativeSearch || active
-  $('#development').disabled=config.reused || config.bound || !!config.nativeSearch || active
+  $('#test').disabled=config.reused || config.bound || lockedExecution(config) || active
+  $('#development').disabled=config.reused || config.bound || lockedExecution(config) || active
   const allowed=!config.reused && !config.fixedSeconds && !config.bound && $('#development').value && !$('#test').value
   $('#dataset-options').innerHTML=(active || allowed)?splitOptions(state.split):''
 }
@@ -578,7 +604,7 @@ async function changeSplit(undo) {
   resetTests()
   state.split=next
   state.last=state.plan=null
-  $('#trusted').checked=false
+  setupTrust(state.meta)
   if (undo) $('#test').querySelector('option:checked')?.remove()
   else $('#test').add(new Option(config.test,config.test))
   $('#test').value=config.test
@@ -604,7 +630,7 @@ async function plan() {
   $('#plan').textContent='预检与评测中…'
   const result=await api('plan',{...request,inlineConsent:true})
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
-    throw Error(`评测器实际返回的主分方向为 ${result.baseline.direction}，与实验定义冲突`)
+    throw Error(`评测器实际返回的优化方向为 ${result.baseline.direction}，与实验定义冲突`)
   if (!result.baseline.valid || !Number.isFinite(result.baseline.score)) throw Error('请检查基线评测结果')
   const originalStrategy=state.meta.reuse?.strategy??state.meta.quickstart?.strategy??state.meta.nativeSearch?.strategy
   state.plan={...request,...result,selftest:testReport(),originalStrategy}
@@ -933,9 +959,9 @@ form.addEventListener('submit',e=>{
 form.addEventListener('input',({target})=>{
   if (state.plan) editDefinition()
   if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
-  if (configFields.includes(target.id) || ['approve-deps','trusted'].includes(target.id) ||
+  if (configFields.includes(target.id) || target.id==='trusted' ||
       $('#guards').contains(target)) invalidateTests()
-  if (target.id==='evaluator' && target.value!==state.meta?.config.evaluator) $('#observed').replaceChildren()
+  if (target.id==='evaluator') $('#observed').hidden=target.value!==state.meta?.config.evaluator || !$('#observed').textContent
   queueMicrotask(syncReview)
   if (configFields.includes(target.id)) {
     state.last=null
@@ -975,7 +1001,6 @@ async function applyDraft(result,trial) {
     const {files,config}=result
     const identical=JSON.stringify(files)===JSON.stringify(state.meta.files)
     const trusted=identical && $('#trusted').checked
-    const approved=identical && $('#approve-deps')?.checked
     const examples=$('#judge-tests [data-test-json]')?.value
     const meta=identical?state.meta:await api('inspect',{files})
     if (!identical) state.last=null
@@ -984,7 +1009,6 @@ async function applyDraft(result,trial) {
       .map(key=>[key,config[key]??'']))
     setup({...meta,inspectionConfig:meta.inspectionConfig??meta.config,config,draft},{editing:true})
     setCheckMode(result.checkMode)
-    if (approved && $('#approve-deps')) $('#approve-deps').checked=true
     offerTests($('#judge-tests'),result.suggestedTests,examples,result.reviewFixtures)
     $('#trusted').checked=trusted
     if (!identical) viewFile(config.evaluator.split(':')[0])
@@ -997,11 +1021,7 @@ async function applyDraft(result,trial) {
     } else if (!trial) notice('已更新实验定义')
   })
   if (!ready || !trial || result.suggestedTests?.length) return
-  if ($('#approve-deps')&&!$('#approve-deps').checked) {
-    notice('请核对并确认项目依赖，再预检')
-    $('#approve-deps').focus()
-    return
-  }
+  if (state.meta.intake?.environment?.error) return focusReviewField('dependencies')
   if ($('#trusted').checked) await task(plan)
   else $('#trust-review').showModal()
 }
@@ -1063,12 +1083,13 @@ task(async()=>{
     return
   }
   header('new',index.active||index.otherActive?'实验运行中':'')
-  $('.page-title').insertAdjacentHTML('afterend',steps(0,[0],'导入并核对项目后可执行预检。进化需另行授权。'))
+  $('.page-title').insertAdjacentHTML('afterend',steps(0,[0]))
   $('#source').innerHTML=sourcesList(index.sources)
   $('#examples').innerHTML=examples(index)
   bindCatalog($('#examples'))
   $('#environment').hidden=index.available
   configure(index.search)
+  $('#preview').after($('#solve-settings'),$('#guard-settings'))
   $('#page').hidden=false
   if (params.has('reuse')) {
     const meta=await api('inspect',{reuse:params.get('reuse')})

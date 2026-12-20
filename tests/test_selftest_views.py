@@ -146,7 +146,7 @@ def test_suggested_examples_are_edited_and_explicitly_adopted():
         score.value=''
         score.valueAsNumber=NaN
         editor.oninput({target:{matches:()=>false}})
-        assert.throws(()=>testExamples(container),/预期分数/)
+        assert.throws(()=>testExamples(container),/预期目标函数值/)
 
         nodes['[data-test-json]']=makeNode()
         mountTests(container,{},async()=>result)

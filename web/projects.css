@@ -115,8 +115,9 @@ a.secondary:hover { background:var(--wash) }
 }
 .project-links { grid-column:1/-1; display:flex; align-items:center; gap:18px; padding-top:10px; font-size:13px }
 .project-links a { color:var(--accent); text-decoration:none }
-#dependencies,#judge-tests { grid-column:1/-1; min-width:0 }
-#dependencies { padding:12px; background:var(--wash); border-radius:8px }
+#judge-tests { grid-column:1/-1; min-width:0 }
+#dependencies:not([hidden]) { display:block; margin:4px 0 0 22px; overflow-wrap:anywhere }
+#dependencies[role=alert] { color:#9c4127 }
 #judge-tests details { border-block:1px solid var(--line) }
 #judge-tests summary { font-weight:620 }
 #judge-tests textarea { width:100%; font:13px/1.6 var(--mono); margin-block:6px; min-height:125px }
@@ -136,8 +137,9 @@ a.secondary:hover { background:var(--wash) }
 @media(max-width:760px) {
   #judge-tests [data-suggested-test] { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
+body:has(#assistant:not([hidden]) .intake) #review-import { display:none }
 .intake h3 { margin:0 0 6px; font-size:16px }
-.intake [role=alert], #dependencies [role=alert] { color:#9c4127 }
+.intake [role=alert] { color:#9c4127 }
 .intake .link { padding:0 }
 .intake .primary { margin:12px 8px 0 0 }
 .intake-fields { margin:12px 0 }
@@ -148,11 +150,10 @@ a.secondary:hover { background:var(--wash) }
 #import-location { padding:var(--gap); overflow:hidden }
 #import-location pre { overflow:auto; padding:12px; background:var(--wash); line-height:1.8 }
 #import-location mark { background:#ffe0d1 }
-#solve-settings input { display:block; margin:4px 0; width:100%; padding:8px 12px; border-radius:7px; border:1px solid #cfd3e6 }
+#advanced #solve-settings:not([hidden]) { display:block; margin:10px 0 }
 #local-intent button { padding:8px; margin:4px 3px 0 0; font-size:13px }
 #local-intent textarea { width:100%; margin-bottom:9px }
 #local-intent select { margin-block:5px; max-width:100% }
-#observed p { font-size:13px; line-height:1.6 }
 #guard-hint { margin:8px 0; background:#fff7e7; color:var(--amber); padding:10px; border-radius:8px }
 #guard-hint p { margin:0 0 6px; font-size:13px }
 #guard-hint button { font-size:13px; background:white; margin:3px 5px 0 0; border:1px solid #eed8ae }
@@ -196,5 +197,4 @@ a.secondary:hover { background:var(--wash) }
 #assistant .intake-tools { display:flex; flex-wrap:wrap; gap:10px; margin-top:5px }
 #assistant .intake-tools button { font-size:13px }
 
-#business-technical p { white-space:pre-wrap; margin:6px 0 }
 #fixed-rule-note { color:var(--warn); margin-block:4px }
