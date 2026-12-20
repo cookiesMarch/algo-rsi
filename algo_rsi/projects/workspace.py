@@ -155,7 +155,10 @@ class Projects:
         self.selftests = selftest_gate.Gate(app.data)
         self._drafts = OrderedDict()
         self._last = _Draft()
-        self.run_labels = _run_labels(app.data / "run-labels.json")
+        self.run_labels = {
+            self.root: _run_labels(app.data / "run-labels.json"),
+            history.BUNDLED: _run_labels(history.BUNDLED / "run-labels.json"),
+        }
         self.active = self.worker = None
         self.runs: dict[str, _Run] = {}
         self.local = Lock()
@@ -296,9 +299,9 @@ class Projects:
                             k: r[k]
                             for k in ("id", "status", "createdAt", "mode", "best")
                         }
-                        row["title"] = r["config"]["title"]
-                        if root == self.root:
-                            row["title"] = self.run_labels.get(r["id"], row["title"])
+                        row["title"] = self.run_labels.get(root, {}).get(
+                            r["id"], r["config"]["title"]
+                        )
                         row["bundled"] = root != self.root
                         if root == public:
                             row["showcase"] = True
@@ -436,9 +439,7 @@ class Projects:
                 usage = self.holdout_usage.count(record["testHash"])
                 if usage and usage["count"] > 1:
                     record["holdoutReuse"] = usage
-            if folder.parent == self.root and (
-                label := self.run_labels.get(record["id"])
-            ):
+            if label := self.run_labels.get(folder.parent, {}).get(record["id"]):
                 return record | {"displayTitle": label}
             return record
         if path == "version":

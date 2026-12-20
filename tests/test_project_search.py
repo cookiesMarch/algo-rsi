@@ -251,11 +251,25 @@ def test_all_project_archives(monkeypatch):
     monkeypatch.setenv(routing.ENV, "invalid")
     completed = 0
     real = []
+    quick_starts = {
+        "7cda31c228434c61a57b52d875893468": "092cfcaa48f144cce8064a3c17777bfecc33c74b4bdeb9257241621c09135cdf",
+    }
     for folder in history.BUNDLED.iterdir():
         if not folder.is_dir():
             continue
-        assert search.verify(folder) == {"verified": True}
         record = history.load(folder)
+        if folder.name in quick_starts:
+            # Pin the verified timed runs and every linked file without rerunning solvers.
+            assert digest(record) == quick_starts.pop(folder.name)
+            assert record["status"] == "completed" and record["mode"] == "codex"
+            assert record["limit"] == record["confirmedLimit"] == 200
+            assert record["strategy"]["seconds"] == 3000
+            history.snapshot(folder, record)
+            history.select(folder, record, "P00")
+            for event in record["events"]:
+                history.select(folder, record, event["id"])
+            continue
+        assert search.verify(folder) == {"verified": True}
         if record["mode"] == "codex":
             real.append(record["id"])
             if record["id"] == "32a8ed3cee64408787c85da44c5f2b09":
@@ -279,6 +293,7 @@ def test_all_project_archives(monkeypatch):
         assert any(x["migrant"] for x in record["events"])
         assert record["events"][2]["verdict"] == "invalid_response"
         completed += 1
+    assert not quick_starts
     assert completed == 3
     assert sorted(real) == [
         "32a8ed3cee64408787c85da44c5f2b09",

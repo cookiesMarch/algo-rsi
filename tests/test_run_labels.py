@@ -118,3 +118,27 @@ def test_invalid_entries_and_symlink_are_ignored(tmp_path):
     assert _run_labels(target) == {LOCAL: "有效"}
     labels.symlink_to(target)
     assert _run_labels(labels) == {}
+
+
+def test_archived_names_travel_with_history_without_changing_local_runs(
+    tmp_path, monkeypatch
+):
+    data = tmp_path / "data"
+    bundled = tmp_path / "bundled"
+    monkeypatch.setattr(history, "BUNDLED", bundled)
+    frozen = _record(bundled, BUNDLED)
+    _record(data / "projects", LOCAL)
+    title = "原项目 · Codex"
+    (bundled / "run-labels.json").write_text(
+        json.dumps({BUNDLED: title, LOCAL: "仅限归档"})
+    )
+    app = Workspace(tmp_path / "repo", data, None)
+    rows = app.read("/api/projects/state", {})["records"]
+    assert {r["id"]: r["title"] for r in rows} == {LOCAL: "原项目", BUNDLED: title}
+    query = {"id": [BUNDLED]}
+    assert app.read("/api/projects/run", query)["displayTitle"] == title
+    app.manage_catalog(
+        {"key": "project:" + BUNDLED, "action": "rename", "title": "自取名"}
+    )
+    assert app.read("/api/projects/run", query)["displayTitle"] == "自取名"
+    assert history.load(bundled / BUNDLED) == frozen
