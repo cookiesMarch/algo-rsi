@@ -103,7 +103,11 @@ def _bounded_baseline(value):
     return {
         "score": value["score"],
         "metrics": {
-            k: v for k, v in metrics.items() if len(k) <= 64 and type(v) in (int, float)
+            k: v
+            for k, v in metrics.items()
+            if len(k) <= 64
+            and type(v) in (int, float)
+            and not scope.is_local_reference_metric(k)
         },
     }
 
@@ -396,22 +400,33 @@ class Draft:
             "请核对只读文件，独立集不能发送",
         )
         check(
+            not any(
+                scope.REFERENCE_SOURCE.search(self.files.get(n, sources[n])) for n in names
+            ),
+            "选中的只读文件包含本地参考指标，请取消勾选后重新预览",
+        )
+        check(
             type(body["sample"]) is bool
             and isinstance(body["soft"], str)
             and len(body["soft"]) <= 1000
         )
         cfg = self.config | {"targets": d["targets"]}
         regions = scope.preview(self.files, cfg)
+        scope.require_blind(regions, d | {"soft": body["soft"]})
         context = base | {
             "regions": regions,
             "sources": {n: sources[n] for n in names},
             "soft": body["soft"],
-            "guards": cfg["guards"],
-            "searchGuards": cfg.get("searchGuards", {}),
             "baseline": self.info["baseline"],
             "action": body["action"],
             "input": "files" if self.upload else "project",
         }
+        for key in ("guards", "searchGuards"):
+            context[key] = {
+                name: direction
+                for name, direction in cfg.get(key, {}).items()
+                if not scope.is_local_reference_metric(name)
+            }
         if body["sample"]:
             check(self.info["sample"] is not None, "样例过大或不可用")
             context["sample"] = self.info["sample"]

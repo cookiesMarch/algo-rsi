@@ -73,6 +73,15 @@ def prepare(
     if contextual and replay_record is None and isinstance(config, dict):
         config = {"searchGuards": {}} | config
     preview = scope.validate(files, config, replay=replay_record is not None)
+    if replay_record is None or replay_record.keys() == {"baseline"}:
+        scope.require_blind(preview, config)
+        check(
+            not any(
+                scope.is_local_reference_metric(name)
+                for name in config.get("searchGuards", {})
+            ),
+            "本地参考指标不能作为搜索保护指标",
+        )
     native_study = gh_study.registered(files, config)
     max_calls = gh_study.call_cap(files, config, native_study)
     check(

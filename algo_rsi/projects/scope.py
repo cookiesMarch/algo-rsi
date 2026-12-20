@@ -346,6 +346,30 @@ def unchanged_outside(original, updated, cfg):
     )
 
 
+REFERENCE_SOURCE = re.compile(
+    r"(?<![a-z0-9])(?:bks|signed[_-]?gap[_-]?pct)(?![a-z0-9])|已知最佳值",
+    re.IGNORECASE,
+)
+
+
+def require_blind(regions, definition):
+    check(
+        not any(REFERENCE_SOURCE.search(code) for code in regions.values()),
+        "可进化选区包含本地参考指标，请移除相关代码或调整选区",
+    )
+    check(
+        not any(
+            REFERENCE_SOURCE.search(str(definition.get(k, "")))
+            for k in ("description", "goal", "constraints", "soft", "message")
+        ),
+        "请将参考值仅填写在本机 BKS 栏，从业务说明或讨论中移除参考指标",
+    )
+
+
+def is_local_reference_metric(name: str) -> bool:
+    return name.casefold().replace("_", "").replace("-", "") in {"bks", "signedgappct"}
+
+
 def validate_guards(guards):
     check(
         isinstance(guards, dict)

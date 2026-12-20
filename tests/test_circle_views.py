@@ -3,6 +3,128 @@
 import subprocess
 
 
+def test_frozen_local_benchmark_overrides_historical_metrics_and_stop_target():
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=r"""
+        import assert from 'node:assert/strict'
+        import {bksComparison,chart,displayObjective,signedPackingGap} from './web/curve.js'
+        import {bksSummary,datasetResults,versionSolution} from './web/exploration.js'
+        const objective={metric:'cost',label:'运行成本',direction:'min',unit:' 元',reference:500}
+        const evaluation=(value)=>({valid:true,score:1,metrics:{cost:value,bks:500,signedGapPct:42}})
+        const base={id:'generic',baseline:evaluation(-4),config:{direction:'max'},displayObjective:objective,strategy:{target:123}}
+        const local=(value)=>({...base,localBks:{value,source:'manual'}})
+        const result=(r,value)=>bksComparison(r,evaluation(value))
+        assert.equal(result(local(-8),-4).gap,50)
+        assert.equal(result(local(-8),-4).status,'未达到 BKS')
+        assert.equal(result(local(-8),-9).gap,-12.5)
+        assert.equal(result(local(-8),-9).status,'超过 BKS')
+        assert.equal(result(local(-8),-8).status,'达到 BKS')
+        assert.equal(result(local(0),-4).gap,null)
+        assert.equal(result(local(0),-4).difference,-4)
+        assert.match(bksSummary(local(0),evaluation(-4)),/BKS 0 元（手动录入） · 超过 BKS · 差距 -4 元/)
+        assert.equal(result(local(1),1+Number.EPSILON).status,'未达到 BKS')
+        assert.equal(bksComparison(local(0),{...evaluation(-4),searchGuard:{}}),null)
+        assert.equal(bksSummary({...base,localBks:{value:3,source:'<script>'}},evaluation(3)),'')
+        assert.equal(displayObjective({...base,localBks:null}).reference,null)
+        assert.equal(displayObjective(base).reference,500)
+        for(const [source,label] of [['project','项目配置'],['evaluator','评测器']])
+          assert.match(bksSummary({...base,localBks:{value:2,source}},evaluation(2)),new RegExp(label))
+
+        const make=(r)=>({valid:true,score:2*r,direction:'max',metrics:{radiusSum:2*r,bks:1,signedGapPct:100*(1-2*r)},
+          artifacts:{circles:[[.25,.375,r],[.75,.375,r]],internal:'private'}})
+        const circle={...base,displayObjective:undefined,baseline:make(.125),best:'P01',localBks:{value:.625,source:'project'}}
+        const p00={id:'P00',evaluation:circle.baseline}
+        const winner={id:'P01',evaluation:make(.25),elapsed:1,verdict:'promoted'}
+        const rows=[p00,winner]
+        const original=JSON.stringify({circle,rows})
+        const plot=chart(rows,winner,circle)
+        assert.match(plot,/BKS 0\.625000/)
+        assert.match(plot,/stroke-dasharray="5 4"/)
+        assert.doesNotMatch(plot,/BKS 1|123/)
+        assert.equal(bksComparison(circle,winner.evaluation).gap,20)
+        assert.match(datasetResults(circle,winner,'实验最佳',''),/BKS 0\.625（项目配置） · 未达到 BKS · 差距 20/)
+        const download=r=>{
+          const view=versionSolution(r,winner)
+          const data=JSON.parse(decodeURIComponent(view.match(/data:application\/json;charset=utf-8,([^"]+)/)[1]))
+          return {view,data}
+        }
+        assert.deepEqual(download(circle).data.localBks,circle.localBks)
+        const cleared={...circle,localBks:null}
+        const clearPlot=chart(rows,winner,cleared)
+        assert.doesNotMatch(clearPlot,/BKS|stroke-dasharray="5 4"/)
+        assert.doesNotMatch(datasetResults(cleared,winner,'',''),/BKS/)
+        const {view,data}=download(cleared)
+        assert.doesNotMatch(view,/BKS/)
+        assert.deepEqual(data.evaluation.metrics,{radiusSum:.5})
+        assert.equal(Object.hasOwn(data,'localBks'),false)
+        assert.equal(signedPackingGap(cleared),false)
+        assert.equal(JSON.stringify({circle,rows}),original)
+        """,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+
+
+def test_reference_free_circle_layout_uses_the_score_and_filters_the_download():
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=r"""
+        import assert from 'node:assert/strict'
+        import {chart,displayObjective,packingLayout,signedPackingGap} from './web/curve.js'
+        import {datasetHighlights,datasetResults,versionSolution} from './web/exploration.js'
+        const e=(circles)=>{
+          const radiusSum=circles.reduce((sum,row)=>sum+row[2],0)
+          return {valid:true,direction:'max',score:radiusSum,
+            metrics:{radiusSum},artifacts:{circles,protectedInput:'PRIVATE INPUT'}}
+        }
+        const initial=e([[.2,.25,.125],[.75,.75,.125]])
+        const final=e([[.25,.375,.25],[.75,.375,.25]])
+        const record={id:'safe',baseline:initial,config:{direction:'max'},strategy:{target:.625},best:'P01'}
+        const rows=[{id:'P00',evaluation:initial},{id:'P01',elapsed:1,verdict:'promoted',evaluation:final}]
+        const [p00,winner]=rows
+        const objective=displayObjective(record)
+        assert.equal(objective.read(winner),.5)
+        assert.equal(objective.reference,null)
+        assert.equal(signedPackingGap(record),false)
+        assert.match(chart(rows,winner,record),/半径总和 0\.500000/)
+        assert.match(datasetHighlights(record,winner),/半径总和/)
+        assert.match(datasetResults(record,winner,'实验最佳',''),/半径总和 <b>0\.500000000<\/b>/)
+        for(const html of [chart(rows,winner,record),datasetHighlights(record,winner),datasetResults(record,winner,'','')])
+          assert.doesNotMatch(html,/BKS|参考值|0\.625/)
+        const page=versionSolution(record,winner)
+        assert.match(page,/单位正方形内的 2 个圆/)
+        const url=page.match(/data:application\/json;charset=utf-8,([^"]+)/)[1]
+        const payload=JSON.parse(decodeURIComponent(url))
+        assert.deepEqual(payload.evaluation.artifacts,{circles:final.artifacts.circles})
+        const preflight=versionSolution({...record,id:undefined},p00)
+        assert.match(preflight,/下载布局 JSON/)
+        assert.doesNotMatch(preflight,/半径总和|BKS/)
+        for(const broken of [e([[.25,.25,.25],[.25,.25,.25]]),e([[.2,.25,.25],[.75,.25,.25]]),
+          e([[.2,.25,.125]]),{...final,score:.9},{...final,searchGuard:{}},{...final,valid:false}]) {
+          assert.equal(packingLayout(record,broken),null)
+          assert.doesNotMatch(versionSolution(record,{id:'P02',evaluation:broken}),/download=/)
+        }
+        const delivery={id:'P00',evaluation:{valid:true,score:158,direction:'min',feedback:'ok',
+          metrics:{vehicles:2,distance:58,waiting:0},artifacts:{routes:[[0],[1]]}}}
+        for(const extra of [{},{localBks:null}]){
+          const html=versionSolution({id:'old',routePoints:[[0,1],[1,2]],...extra},delivery)
+          const link=html.match(/data:application\/json;charset=utf-8,([^"]+)/)[1]
+          assert.deepEqual(JSON.parse(decodeURIComponent(link)).evaluation,delivery.evaluation)
+        }
+        const generic={id:'other',config:{direction:'min'},displayObjective:{metric:'cost',label:'成本',direction:'min',unit:' 元'}}
+        const genericResult=versionSolution(generic,{id:'P00',evaluation:{valid:true,score:5,
+          metrics:{cost:5},artifacts:{protectedInput:'PRIVATE INPUT'}}})
+        assert.match(genericResult,/成本 5 元/)
+        assert.doesNotMatch(genericResult,/PRIVATE INPUT|download=/)
+        """,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+
+
 def test_circle_header_stays_on_best_while_details_and_download_follow_selection():
     subprocess.run(
         ["node", "--input-type=module"],

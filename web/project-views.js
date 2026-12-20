@@ -1,4 +1,4 @@
-import {displayObjective,packingGap,signedPackingGap} from './curve.js'
+import {displayObjective,legacyBenchmarkField,packingGap,packingLayout,signedPackingGap} from './curve.js'
 import {researchDetail} from './research.js'
 import {exploration,observations,statistics,versionSolution} from './exploration.js'
 import {candidateCheck,prepared,rules} from './preflight.js'
@@ -115,10 +115,13 @@ export function guard(name='',mode='',search='') {
     <button type="button" aria-label="移除指标" data-act="remove">${icon('close')}</button></div>`
 }
 
-function info(evaluation) {
+function info(record,evaluation) {
   if (!evaluation) return ''
+  const artifacts=Object.hasOwn(record,'localBks')?
+    JSON.parse(JSON.stringify(evaluation.artifacts??{},(key,value)=>legacyBenchmarkField(record,key)?undefined:value)):
+    evaluation.artifacts
   return (evaluation.feedback?`<p class="detail-copy">评测反馈　${h(evaluation.feedback)}</p>`:'')+
-    (Object.keys(evaluation.artifacts??{}).length ? details('评测明细',evaluation.artifacts):'')
+    (Object.keys(artifacts??{}).length ? details('评测明细',artifacts):'')
 }
 
 function comparison(before,after,previous,current,study,record) {
@@ -127,13 +130,13 @@ function comparison(before,after,previous,current,study,record) {
   if (study?.objective==='totalDistance') keys.delete('distance')
   const row=(label,a,b)=>`<tr><td>${h(label)}</td>${before?`<td>${number(a)}</td>`:''}
     <td>${number(b)}</td>${before?`<td>${Number.isFinite(a)&&Number.isFinite(b)?(b>a?'+':'')+number(b-a):'—'}</td>`:''}</tr>`
-  const packing=record && signedPackingGap(record)
+  const packing=record && packingLayout(record,record.baseline)
   const primary=packing?
-    row('半径总和',packingGap(record,before)!=null?before.metrics.radiusSum:null,
-      packingGap(record,after)!=null?after.metrics.radiusSum:null)+
-    row('距 BKS（%）',packingGap(record,before),packingGap(record,after)):
+    row('半径总和',packingLayout(record,before)?.radiusSum,packingLayout(record,after)?.radiusSum)+
+    (signedPackingGap(record)?row('距 BKS（%）',packingGap(record,before),packingGap(record,after)):''):
     row(studyScoreLabel(study),before?.valid?before.score:null,after.valid?after.score:null)
   if(packing) for(const key of ['radiusSum','signedGapPct','bks']) keys.delete(key)
+  if(record) for(const key of keys) if(legacyBenchmarkField(record,key)) keys.delete(key)
   return `<div class="scroll comparison"><table><thead><tr><th>指标</th>
     ${before?`<th>${h(previous)}</th>`:''}<th>${h(current)}</th>${before?'<th>变化</th>':''}</tr></thead><tbody>
     ${primary}
@@ -146,7 +149,7 @@ export {confirmation} from './preflight.js'
 
 export function planPage(plan,busy=false) {
   const {baseline}=plan
-  const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(baseline)
+  const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(plan,baseline)
   const solution=plan.study?baselineRoutes(plan):versionSolution(plan,{id:'P00',evaluation:baseline})
   return prepared(plan,busy,detail,solution)
 }
@@ -282,7 +285,7 @@ export function outcome(record,rows,row,version,studyState={}) {
     ${reason&&(!record.study||reason!==row.evaluation?.artifacts?.stages?.at(-1)?.reason)?`<p class="detail-copy">${h(reason)}</p>`:''}
     ${record.study?stageTrail(row.evaluation):''}
     ${candidateCheck(record,row)}
-    ${!record.study||row.evaluation?.valid?comparison(parent?.evaluation,row.evaluation,parent?.id,row.id,record.study,record):''}${record.study?'':info(row.evaluation)}
+    ${!record.study||row.evaluation?.valid?comparison(parent?.evaluation,row.evaluation,parent?.id,row.id,record.study,record):''}${record.study?'':info(record,row.evaluation)}
     ${full&&parent?parentVehicleChanges(record.baseline,parent.evaluation,row.evaluation):''}
     ${version?.diff?`<div id="version-diff" tabindex="-1" aria-label="${h(origin)} · Diff">${diff(version.diff)}</div>`:''}
     ${Object.entries(version?.sources??{}).map(([name,text])=>details('源码　'+name,text)).join('')}

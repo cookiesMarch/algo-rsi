@@ -1,3 +1,4 @@
+import {bksSummary} from './exploration.js'
 import {displayObjective,packingGap,signedPackingGap} from './curve.js'
 import {businessGuards,details,h,icon} from './ui.js'
 import {phasedSearch,summary} from './strategy.js'
@@ -146,7 +147,7 @@ export function targetResult(record,winner) {
   const signedGap=packing?packingGap(record,result):null
   if (packing && signedGap==null) return ''
   const label=record.study?.objective==='totalDistance'?'开发目标配送总距离':
-    packing?(smaller?'BKS 差距（%）':'目标半径总和'):'开发目标分'
+    displayObjective(record).metric==='radiusSum'?(smaller?'BKS 差距（%）':'目标半径总和'):'开发目标分'
   return comparison(target,label)+(bench && bench.target!==target?
     comparison(bench.target,bench.seconds+' 秒目标 · 固定对照'):'')
 }
@@ -215,7 +216,7 @@ export function baselineReport(record,open=false,detail='',solution='',live=null
       <h1>目标：${h(goal||label)}</h1>
       ${passed?'<span class="ok">'+icon('check')+'预检通过</span>':!live.issue?check.badge:''}
       <div class="baseline-value"><small>原版 · ${h(label)}</small><strong>${h(score)}</strong></div>
-      ${solution}
+      ${bksSummary(record,baseline)}${solution}
       <details class="baseline-evidence"><summary>评测详情</summary>
         ${passed||live.issue?check.badge:''}${check.detail}${live.details}${evidence}
       </details>
@@ -225,7 +226,7 @@ export function baselineReport(record,open=false,detail='',solution='',live=null
     <div class="baseline-overview"><div><small>${h(scoreLabel)}</small><strong>${h(score)}</strong><small>${direction}</small></div>
     <div>${runStatus}${check.badge}${!ran&&baseline.valid===false?'<p class="warn">基线评测未通过。</p>':''}</div></div>
     ${!ran&&baseline.valid===false&&baseline.feedback?`<p class="warn">${h(baseline.feedback)}</p>`:''}
-    ${solution}${check.detail}
+    ${Object.hasOwn(record,'localBks')?bksSummary(record,baseline):''}${solution}${check.detail}
     <details class="baseline-evidence"><summary>运行环境与评测明细</summary>${evidence}</details></details>`
 }
 

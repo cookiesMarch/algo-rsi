@@ -34,6 +34,7 @@ from . import (
     gh_study,
     history,
     intake,
+    local_bks,
     overview,
     quickstart,
     recheck,
@@ -107,6 +108,7 @@ class _Draft:
     reused: dict | None = None
     pending: tuple | None = None
     pending_selftest: tuple | None = None
+    local_reference: dict | None = None
     session: str = ""
     proofs: dict | None = None
 
@@ -360,6 +362,7 @@ class Projects:
             )
             if record.get("study", {}).get("algorithmMode") == "full":
                 _visible_full_record(record)
+            record.update(local_bks.view(self.app.data, key))
             if folder.parent == self.root and (
                 label := self.run_labels.get(record["id"])
             ):
@@ -490,6 +493,18 @@ class Projects:
                 if native or timed.matches(files, meta["config"])
                 else environment.fixed_seconds(files),
             }
+            stored = (
+                local_bks.view(self.app.data, body["reuse"])
+                if "reuse" in body
+                else {}
+            )
+            result["localBks"] = (
+                stored["localBks"]
+                if "localBks" in stored
+                else local_bks.initial(files, meta["config"].get("evaluator", ""), preset)
+            )
+            if preset:
+                preset = {k: v for k, v in preset.items() if k != "bks"}
             if preset:
                 result["quickstart"] = preset
             view = business.project(files, meta["config"])
@@ -553,6 +568,7 @@ class Projects:
                 {
                     "config": meta["config"],
                     "draft": result["draft"],
+                    "localBks": result["localBks"],
                     "fixedRules": result["fixedRules"],
                     "narrowed": "allowedTargets" in result,
                     "registered": bool(
@@ -571,7 +587,7 @@ class Projects:
             optional = (
                 {"approvedDependencies"}
                 if path == "selftest"
-                else {"approvedDependencies", "checkMode", "examples", "inlineConsent"}
+                else {"approvedDependencies", "checkMode", "examples", "inlineConsent", "bks"}
             )
             check(
                 body.keys() - optional == expected
@@ -588,6 +604,16 @@ class Projects:
                 (draft.session, body["snapshot"]) if draft.session else body["snapshot"]
             )
             config = body["config"]
+            if path == "plan":
+                default = draft.imported.get("localBks") if draft.imported else None
+                if default and isinstance(config, dict) and any(
+                    config.get(key) != draft.imported["config"].get(key)
+                    for key in ("evaluator", "development")
+                ):
+                    default = None
+                draft.local_reference = (
+                    local_bks.choose(body["bks"], default) if "bks" in body else default
+                )
             check(isinstance(config, dict) and config.keys() <= scope.FIELDS)
             scope.validate_definition_text(config)
             if draft.imported:
@@ -713,6 +739,7 @@ class Projects:
                     else {}
                 ),
                 "baseline": baseline,
+                "localBks": draft.local_reference,
                 "routePoints": insights.route_points(files, plan),
                 "guardDefinitions": intake.guard_definitions(
                     files, plan["config"], native
@@ -846,6 +873,7 @@ class Projects:
             check(not self.root.is_symlink())
             self.root.mkdir(exist_ok=True, mode=0o700)
             folder = self.root / key
+            local_bks.store(self.app.data, key, draft.local_reference)
             record = search.begin(folder, files, plan)
         draft.pending_selftest = None
         self.active, draft.pending, self.stopped, self.accepting = key, None, None, True

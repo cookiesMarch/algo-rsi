@@ -8,18 +8,16 @@ let viewport
 const format=new Intl.NumberFormat('zh-CN',{maximumSignificantDigits:7})
 const time=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
 
-// A historical scorer minimized the signed gap. Blind search maximizes
-// radius sum directly and saves the exact signed gap only for local reports.
-export function packingGap(record,evaluation) {
+function circleData(record,evaluation) {
   const direction=(record.config??record.inputs)?.direction
   if (record.study || !['min','max'].includes(direction) || evaluation?.valid!==true ||
+      evaluation.searchGuard || evaluation.artifacts?.feasibility?.passed===false ||
       (evaluation.direction!=null && evaluation.direction!==direction)) return null
-  const {radiusSum,bks,signedGapPct}=evaluation.metrics??{}
+  const {radiusSum}=evaluation.metrics??{}
   const circles=evaluation.artifacts?.circles
-  const gap=direction==='max'?signedGapPct:evaluation.score
-  if (direction==='max' && evaluation.score!==radiusSum) return null
-  if (![gap,radiusSum,bks].every(Number.isFinite) || radiusSum<=0 || bks<=0 ||
-      bks!==record.baseline?.metrics?.bks || !Array.isArray(circles) || circles.length!==26) return null
+  if (!Number.isFinite(radiusSum) || radiusSum<=0 || !Array.isArray(circles) || !circles.length ||
+      circles.length!==record.baseline?.artifacts?.circles?.length ||
+      (direction==='max' && evaluation.score!==radiusSum)) return null
   let sum=0
   for (const circle of circles) {
     if (!Array.isArray(circle) || circle.length!==3) return null
@@ -27,21 +25,56 @@ export function packingGap(record,evaluation) {
     if (![x,y,r].every(Number.isFinite) || r<=0 || x<r || y<r || x>1-r || y>1-r) return null
     sum+=r
   }
-  // Match the separately rounded values for display only. BKS attainment uses
-  // the original signed gap, never a reconstructed or rounded percentage.
-  const expected=100*(bks-radiusSum)/bks
-  return Math.abs(sum-radiusSum)<=32*Number.EPSILON*radiusSum &&
-    Math.abs(gap-expected)<=8*Number.EPSILON*Math.max(100,Math.abs(gap))?gap:null
+  return Math.abs(sum-radiusSum)<=Math.max(32,circles.length)*Number.EPSILON*radiusSum?
+    {circles,radiusSum,direction}:null
 }
 
+// Old judges recorded an exact signed difference independently from radius sum.
+function legacyPackingGap(record,evaluation,layout) {
+  if (!layout) return null
+  const {bks,signedGapPct}=evaluation.metrics
+  const gap=layout.direction==='max'?signedGapPct:evaluation.score
+  if (![gap,bks].every(Number.isFinite) || bks<=0 || bks!==record.baseline?.metrics?.bks) return null
+  const expected=100*(bks-layout.radiusSum)/bks
+  return Math.abs(gap-expected)<=8*Number.EPSILON*Math.max(100,Math.abs(gap))?gap:null
+}
+
+export const packingGap=(record,evaluation)=>Object.hasOwn(record,'localBks')?null:
+  legacyPackingGap(record,evaluation,circleData(record,evaluation))
 export const signedPackingGap=record=>packingGap(record,record.baseline)!=null
+export const legacyBenchmarkField=(record,key)=>Object.hasOwn(record,'localBks') &&
+  (key==='bks'||key==='signedGapPct')
+
+export function packingLayout(record,evaluation) {
+  const layout=circleData(record,evaluation)
+  if (!layout) return null
+  if (legacyPackingGap(record,evaluation,layout)!=null) return layout
+  const referenceFields=metrics=>metrics && ['bks','signedGapPct'].some(key=>metrics[key]!=null)
+  if (layout.direction!=='max' || (!Object.hasOwn(record,'localBks') &&
+    (referenceFields(record.baseline?.metrics)||referenceFields(evaluation.metrics)))) return null
+  const {circles}=layout
+  for (let i=0;i<circles.length;i++) {
+    const [x,y,r]=circles[i]
+    for (let j=0;j<i;j++) {
+      const [u,v,s]=circles[j]
+      if (Math.hypot(x-u,y-v)<(r+s)*(1-4*Number.EPSILON)) return null
+    }
+  }
+  return layout
+}
+
+function benchmark(record) {
+  const local=record.localBks
+  return local && Number.isFinite(local.value) && ['manual','project','evaluator'].includes(local.source)?local:null
+}
 
 // Project recorded scores only for display. Winner IDs, selection and replay still
 // belong to the original journal, including older runs that minimize a signed gap.
 export function displayObjective(record) {
-  const packing=!record.displayObjective && signedPackingGap(record)
+  const packing=!record.displayObjective && packingLayout(record,record.baseline)
   const spec=record.displayObjective??(packing?{metric:'radiusSum',label:'半径总和',
-    direction:'max',reference:record.baseline.metrics.bks,referenceLabel:'BKS',digits:6}:null)
+    direction:'max',reference:signedPackingGap(record)?record.baseline.metrics.bks:null,
+    referenceLabel:'BKS',digits:6}:null)
   const projected=spec && typeof spec.metric==='string' && spec.metric.length &&
     typeof spec.label==='string' && ['min','max'].includes(spec.direction)
   const metric=projected?spec.metric:null
@@ -49,16 +82,30 @@ export function displayObjective(record) {
   const unit=projected?String(spec.unit??''):rate?'%':''
   const digits=projected&&Number.isInteger(spec.digits)?Math.min(12,Math.max(0,spec.digits)):null
   const read=row=>{
-    if (score(row)==null || (packing && packingGap(record,row.evaluation)==null)) return null
+    if (score(row)==null || (packing && !packingLayout(record,row.evaluation))) return null
     const v=metric?row.evaluation.metrics?.[metric]:score(row)
     return Number.isFinite(v)?v:null
   }
   const fmt=v=>!Number.isFinite(v)?'—':
     (digits!=null?v.toFixed(digits):rate?+v.toFixed(3):format.format(v))+unit
+  const explicit=Object.hasOwn(record,'localBks')
   return {metric,read,fmt,unit,digits,label:projected?spec.label:studyScoreLabel(record.study,'开发集得分'),
     direction:projected?spec.direction:(record.config??record.inputs)?.direction,
-    reference:projected&&Number.isFinite(spec.reference)?spec.reference:null,
-    referenceLabel:projected?String(spec.referenceLabel??'参考值'):''}
+    reference:explicit?benchmark(record)?.value??null:projected&&Number.isFinite(spec.reference)?spec.reference:null,
+    referenceLabel:explicit?'BKS':projected?String(spec.referenceLabel??'参考值'):''}
+}
+
+export function bksComparison(record,evaluation) {
+  const local=benchmark(record)
+  if (!local || !Object.hasOwn(record,'localBks') || evaluation?.searchGuard) return null
+  const objective=displayObjective(record), result=objective.read({evaluation})
+  if (!Number.isFinite(result) || !['min','max'].includes(objective.direction)) return null
+  const {value,source}=local
+  const difference=objective.direction==='min'?result-value:value-result
+  const gap=value===0?null:(difference/Math.abs(value))*100
+  const status=result===value?'达到 BKS':(objective.direction==='min'?result<value:result>value)?'超过 BKS':'未达到 BKS'
+  return {value,source,result,difference:Number.isFinite(difference)?difference:null,
+    gap:Number.isFinite(gap)?gap:null,status,unit:objective.unit}
 }
 
 function series(rows,searchElapsed,objective) {

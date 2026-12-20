@@ -287,9 +287,43 @@ export function needsSourceReview(meta,current) {
     ['entry','development','test'].includes(field) && current[field]===original[field])
 }
 
+function bksInput() {
+  const field=$('#bks')
+  if (!field.validity.valid || Math.abs(field.valueAsNumber)>Number.MAX_SAFE_INTEGER) {
+    $('#source-options').open=true
+    throw Error('请核对已知最佳值 BKS')
+  }
+  return field.value===''?null:field.valueAsNumber
+}
+
+function syncBks() {
+  const {meta}=state
+  const field=$('#bks'), original=meta.localBks
+  const initial=meta.inspectionConfig??meta.config
+  const changed=initial.evaluator!==$('#evaluator').value || initial.development!==$('#development').value
+  if (!field.dataset.edited) field.value=changed?'':original?.value??''
+  const value=field.valueAsNumber
+  const known=Number.isFinite(value)
+  const hint=$('#bks-origin')
+  const sources={manual:'手动填写',project:'项目配置',evaluator:'评测器声明'}
+  const fromProject=original && !changed && original.value===value
+  hint.hidden=!known
+  hint.textContent=known?(fromProject?sources[original.source]:'手动填写')+' · 仅供本机对照':''
+  $('#apply-bks').hidden=!known || $('#target').value!=='' || $('#target').validity.badInput
+}
+
+$('#apply-bks').addEventListener('click',()=>{
+  const field=$('#target')
+  if (field.value!=='' || field.validity.badInput || !Number.isFinite($('#bks').valueAsNumber)) return
+  field.value=$('#bks').value
+  field.dispatchEvent(new Event('input',{bubbles:true}))
+  field.focus()
+})
+
 function syncReview() {
   if (!state.meta) return
   const current=formConfig()
+  syncBks()
   if (needsSourceReview(state.meta,current)) $('#source-options').open=true
   syncVehicleRule(current)
   current.targets=[...state.selected]
@@ -508,6 +542,7 @@ function setup(meta,{skipped,editing=false}={}) {
     delete el.dataset.edited
   }
   if (!editing) {
+    delete $('#bks').dataset.edited
     $('#constraint-options').open=false
     $('#source-options').open=false
   }
@@ -708,12 +743,13 @@ async function plan(preview=false) {
     $('#guard-hint').scrollIntoView({block:'center'})
     return
   }
-  const request={snapshot:state.meta.snapshot,config,...dependencies(),...budget(),...(checkMode()==='waived'?{checkMode:'waived'}:{}),trusted:true}
+  const request={snapshot:state.meta.snapshot,bks:bksInput(),config,...dependencies(),...budget(),...(checkMode()==='waived'?{checkMode:'waived'}:{}),trusted:true}
   const examples=testExamples($('#judge-tests'))
   if (examples) request.examples=examples
   await testBeforePlan($('#judge-tests'),examples)
   $('#plan').textContent='预检与评测中…'
   const result=await api('plan',{...request,inlineConsent:true})
+  if ((result.localBks?.value??null)!==request.bks) throw Error('本机参考值已变化，请重新预检。')
   if (result.provider!==state.index.provider) {
     state.index.provider=result.provider
     throw Error('模型供应商已变更，请核对发送范围和预算后重新预检。')
@@ -1059,6 +1095,7 @@ form.addEventListener('submit',e=>{
 })
 form.addEventListener('input',({target})=>{
   if (state.plan) editDefinition()
+  if (target.id==='bks') target.dataset.edited='1'
   if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
   const checkInput=configFields.includes(target.id) && target.id!=='title'
   if (checkInput || target.id==='trusted' ||

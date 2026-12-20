@@ -1,6 +1,6 @@
 import {researchJournal,methodOverview,researchMemory,researchOverview,technicalOverview,versionStory} from './research.js'
 import {isNativeStudy,meanGainPct,studyScoreLabel} from './gh-results.js'
-import {chart,displayObjective,mountCurve,packingGap,signedPackingGap} from './curve.js'
+import {bksComparison,chart,displayObjective,legacyBenchmarkField,mountCurve,packingGap,packingLayout} from './curve.js'
 import {sampleNote} from './gallery.js'
 import {h, option} from './ui.js'
 import {mountTree,revealSelection, score} from './lineage.js'
@@ -56,6 +56,18 @@ const gapText=(gap,digits=9)=>{
   return (gap!==0 && Number(fixed)===0?gap.toExponential(3):fixed)+'%'
 }
 
+const bksSources={manual:'手动录入',project:'项目配置',evaluator:'评测器'}
+const bksDifference=reference=>reference.gap!=null?gapText(reference.gap,4):
+  Number.isFinite(reference.difference)?String(+reference.difference.toPrecision(10))+reference.unit:''
+
+export function bksSummary(record,evaluation) {
+  const comparison=bksComparison(record,evaluation)
+  if (!comparison) return ''
+  const {value,unit,source,status}=comparison
+  const difference=bksDifference(comparison)
+  return `<p class="note bks-summary">BKS ${h(String(value)+unit)}（${bksSources[source]}） · ${status}${difference?' · 差距 '+h(difference):''}</p>`
+}
+
 function sixPlaceGap(bks) {
   // Compute the difference in integer trillionths before converting to a percentage.
   const exact=Math.round(bks*1e12)
@@ -66,7 +78,7 @@ function sixPlaceGap(bks) {
 
 function circleLayout(row,circles) {
   const ordered=[...circles].sort((a,b)=>b[2]-a[2])
-  return `<svg viewBox="-.01 -.01 1.02 1.02" class="packing-layout" role="img" aria-label="${h(row.id)} · 单位正方形内的 26 个圆">
+  return `<svg viewBox="-.01 -.01 1.02 1.02" class="packing-layout" role="img" aria-label="${h(row.id)} · 单位正方形内的 ${circles.length} 个圆">
     <rect width="1" height="1" rx=".006" fill="#f3f6fa" stroke="#a5b2c5" stroke-width=".005"/>
     ${ordered.map(([x,y,r],i)=>`<circle cx="${x}" cy="${1-y}" r="${r}" fill="hsl(${(i*137.5+198)%360} 56% 56%)"
       stroke="#fff" stroke-width=".003"/>`).join('')}
@@ -75,12 +87,12 @@ function circleLayout(row,circles) {
 
 // The incumbent comparison is independent of the version inspector.
 function circleComparison(record,rows) {
-  if (!signedPackingGap(record)) return ''
+  if (!packingLayout(record,record.baseline)) return ''
   const winner=rows.find(row=>row.id===record.best)
   const panel=(row,title)=>{
-    const circles=packingGap(record,row.evaluation)!=null && row.evaluation?.artifacts?.circles
+    const layout=packingLayout(record,row.evaluation)
     return `<figure><figcaption>${title} ${h(row.id)}</figcaption>
-      ${circles?circleLayout(row,circles)+'<b>'+radiusSum(row.evaluation).toFixed(6)+'</b>':
+      ${layout?circleLayout(row,layout.circles)+'<b>'+layout.radiusSum.toFixed(6)+'</b>':
         '<p class="packing-empty">无已验证的布局</p>'}</figure>`
   }
   return `<section class="packing-comparison" aria-label="圆填充布局对比">
@@ -91,20 +103,36 @@ function circleComparison(record,rows) {
 
 // Only the inspected version supplies this image and its exact downloadable output.
 export function versionSolution(record,row) {
-  const packing=signedPackingGap(record)
+  if (!record.id && record.study) return ''
   const e=row.evaluation
-  const gap=packing?packingGap(record,e):null
-  const circles=gap!=null && e?.artifacts?.circles
-  if (packing&&!circles) return '<p class="note">本版无已验证的布局。</p>'
+  const packing=packingLayout(record,record.baseline)
+  const circles=packing?packingLayout(record,e)?.circles:null
+  if (packing && !circles) return '<p class="note">本版无已验证的布局。</p>'
   const graphics=circles?circleLayout(row,circles):route(record.routePoints,row)
-  if (!graphics) return ''
-  const data=encodeURIComponent(JSON.stringify({run:record.id,version:row.id,dataset:'development',evaluation:e},null,2))
-  const metrics=circles&&!record.id&&row.id==='P00'?`距 BKS ${gapText(gap,4)}`:
-    circles?`半径总和 ${radiusSum(e).toFixed(9)} · 距 BKS ${gapText(gap)}`:'客户访问顺序'
+  if (!graphics) {
+    const objective=displayObjective(record), value=objective.read(row)
+    return (record.id && objective.metric && Number.isFinite(value))?
+      `<p class="note">${h(objective.label)} ${h(objective.fmt(value))}</p>`:''
+  }
+  const gap=circles?packingGap(record,e):null
+  const local=bksComparison(record,e)
+  // Preserve existing route and reviewed layout receipts. A newly recognized
+  // generic layout exposes the verified geometry only, not unrelated artifacts.
+  const evaluation=circles && gap==null?
+    {valid:e.valid,score:e.score,direction:e.direction,metrics:{radiusSum:radiusSum(e)},artifacts:{circles}}:e
+  const exported=Object.hasOwn(record,'localBks')?
+    JSON.parse(JSON.stringify(evaluation,(k,v)=>legacyBenchmarkField(record,k)?undefined:v)):evaluation
+  const data=encodeURIComponent(JSON.stringify({run:record.id,version:row.id,dataset:'development',
+    evaluation:exported,...(local?{localBks:{value:local.value,source:local.source}}:{})},null,2))
+  const preflight=!record.id && row.id==='P00'
+  const gapLabel=gap==null?'':'距 BKS '+gapText(gap,preflight?4:9)
+  const metrics=circles?(preflight?gapLabel:`${h(row.id)} · 半径总和 ${radiusSum(e).toFixed(9)}${gapLabel?' · '+gapLabel:''}`):
+    `${h(row.id)} · 客户访问顺序`
   return `<figure class="version-solution">${graphics}<figcaption>
-    <b>${h(row.id)} · ${metrics}</b>
-    <a class="secondary" download="${h(record.id||'baseline')}-${h(row.id)}.json"
-      href="data:application/json;charset=utf-8,${data}">下载本版${circles?'布局':'路线'} JSON</a>
+    ${metrics?`<b>${metrics}</b>`:''}
+    ${preflight?'':bksSummary(record,e)}
+    <a class="secondary" download="${h(record.id??'baseline')}-${h(row.id)}.json"
+      href="data:application/json;charset=utf-8,${data}">下载${preflight?'':'本版'}${circles?'布局':'路线'} JSON</a>
   </figcaption></figure>`
 }
 
@@ -145,13 +173,14 @@ export function runHighlights(record,rows) {
 }
 
 export function datasetHighlights(record,winner) {
-  if (signedPackingGap(record)) {
-    const e=winner.evaluation, gap=packingGap(record,e)
-    if (gap==null) return ''
-    const gain=improvement(radiusSum(record.baseline),radiusSum(e),'max')
-    return `<span><b>${radiusSum(e).toFixed(6)}</b><small>半径总和</small></span>
+  const baseline=packingLayout(record,record.baseline)
+  if (baseline) {
+    const e=winner.evaluation, layout=packingLayout(record,e)
+    if (!layout) return ''
+    const gap=packingGap(record,e), gain=improvement(baseline.radiusSum,layout.radiusSum,'max')
+    return `<span><b>${layout.radiusSum.toFixed(6)}</b><small>半径总和</small></span>
       ${gain==null?'':`<span><b class="${gain>0?'gain':gain<0?'loss':''}">${sign(gain)}%</b><small>相对基线</small></span>`}
-      <span><b>${gapText(gap,4)}</b><small>距 BKS</small></span>`
+      ${gap==null?'':`<span><b>${gapText(gap,4)}</b><small>距 BKS</small></span>`}`
   }
   const {test,dev,held,alreadyRate,rate}=datasetComparison(record,winner)
   const caseCount=e=>e?.artifacts?.instances?.length || e?.scores?.length
@@ -166,17 +195,19 @@ export function datasetHighlights(record,winner) {
 }
 
 export function datasetResults(record,winner,label,status,compact=false) {
-  if (signedPackingGap(record) && !config(record).test) {
+  if (packingLayout(record,record.baseline) && !config(record).test) {
     const e=winner.evaluation, bks=reference(record.baseline)
+    const layout=packingLayout(record,e)
     const gap=packingGap(record,e)
-    const threshold=sixPlaceGap(bks)
-    const sum=radiusSum(e)
+    const threshold=gap==null?null:sixPlaceGap(bks)
+    const sum=layout?.radiusSum
     const precise=Number.isFinite(sum) && Number(sum.toFixed(9))===sum?sum.toFixed(9):sum
-    const attainment=gap==null?'无已验证的布局':gap<0?'超过 BKS':gap===0?'达到 BKS':
+    const attainment=gap==null?(layout?'':'无已验证的布局'):gap<0?'超过 BKS':gap===0?'达到 BKS':
       threshold!=null && gap<=threshold?'与 BKS 按六位小数显示一致，未达标':'未达到 BKS'
     const kept=record.status!=='running' && record.selected && record.selected!==winner.id
-    return `<h3>开发最佳 ${h(winner.id)} · ${attainment}</h3>
-      ${gap!=null?`<p>半径总和 <b>${h(precise)}</b>，距已知最佳值 ${bks.toFixed(12)} 的差距为 ${gapText(gap)}。BKS 尚无最优性证明。</p>`:''}
+    return `<h3>开发最佳 ${h(winner.id)}${attainment?' · '+attainment:''}</h3>
+      ${layout?`<p>半径总和 <b>${h(precise)}</b>${gap!=null?`，距已知最佳值 ${bks.toFixed(12)} 的差距为 ${gapText(gap)}。BKS 尚无最优性证明。`:'。'}</p>`:''}
+      ${bksSummary(record,e)}
       <p class="note">${kept?'原记录保留 '+h(record.selected)+'，开发最佳未作为正式推荐。':''}结论仅适用于本次固定实例。</p>`
   }
   const {test,comparable,dev,held,totalDistance,alreadyRate,rate}=datasetComparison(record,winner)
@@ -209,6 +240,7 @@ export function datasetResults(record,winner,label,status,compact=false) {
   </div>
   ${gap==null?'':`<p class="gap-note"><strong>泛化差距 ${sign(gap)} 个百分点</strong>
     <span>${alreadyRate?'开发集与独立测试集的平均距离改善率之差。':'开发集改善率减去独立测试集改善率。'}</span></p>`}
+  ${bksSummary(record,winner.evaluation)}
   ${note?`<p class="note">${h(note)}</p>`:''}`
 }
 
@@ -244,11 +276,12 @@ export function statistics(record,rows) {
 function changes(record,parent,row) {
   const a=parent?.evaluation?.metrics??{}, b=row.evaluation?.metrics??{}
   const totalDistance=record.study?.objective==='totalDistance'
-  if (signedPackingGap(record)) {
+  if (packingLayout(record,record.baseline)) {
     const objective=displayObjective(record)
     return '半径总和 '+pair(objective.read(parent),objective.read(row))
   }
   return [studyScoreLabel(record.study)+' '+pair(score(parent),score(row)),...Object.keys(b)
+    .filter(k=>!legacyBenchmarkField(record,k))
     .filter(k=>!totalDistance || k!=='distance')
     .filter(k=>[a[k],b[k]].every(Number.isFinite)).slice(0,10)
     .map(k=>unit(record,k)+' '+(a[k]===b[k]?'保持 '+fmt(b[k]):pair(a[k],b[k])))].join('，')
@@ -407,11 +440,13 @@ function reportEvidence(record,rows,selected) {
   const winner=rows.find(row=>row.id===record.best)??rows[0]
   const supplemental=record.supplement
   const research=researchJournal(rows)
+  const benchmark=bksComparison(record,winner.evaluation)
   return {
     run:record.id,
     status:record.status,
     reason:record.reason??null,
     ...(research.length?{research}:{}),
+    ...(benchmark?{localBks:{value:benchmark.value,source:benchmark.source}}:{}),
     direction:config(record).direction,
     development:{
       baseline:{version:'P00',evaluation:record.baseline},
@@ -456,7 +491,8 @@ export function mountExploration(article,record,rows,chosen) {
     const download=e.target.closest('[data-report-download]')
     if (download) {
       const data=reportEvidence(record,rows,download.dataset.reportDownload)
-      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+      const masked=JSON.stringify(data,(key,value)=>legacyBenchmarkField(record,key)?undefined:value,2)
+      const url=URL.createObjectURL(new Blob([masked],{type:'application/json'}))
       const link=document.createElement('a')
       link.href=url
       link.download=record.id+'-results.json'

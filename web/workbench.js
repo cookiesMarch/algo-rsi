@@ -215,7 +215,8 @@ export function frozenDefinition(record) {
     <details><summary>评分、接口与运行条件</summary>${frozenFacts([
       ['主分',[score,directions[cfg.direction]].filter(Boolean).join(' · ')],
       objective.metric && ['业务指标',[objective.label,directions[objective.direction]].filter(Boolean).join(' · ')],
-      packing && ['本地参考值 BKS',record.baseline.metrics.bks],
+      record.localBks?['本地参考值 BKS',record.localBks.value]:
+        !Object.hasOwn(record,'localBks') && packing && ['本地参考值 BKS',record.baseline.metrics.bks],
       problem.interface && ['输入与输出',problem.interface,true],
       problem.restrictions && ['运行条件',problem.restrictions,true],
       ['求解入口',cfg.entry],['评测器',upload?record.experiment?.evaluator:cfg.evaluator],
@@ -274,7 +275,7 @@ export function authorization(plan) {
 let launch=null
 function launchKey(plan) {
   const {ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext}=plan
-  return JSON.stringify([ticket,token,provider,limit,strategy,config,promptPreview,preview,proposalContext])
+  return JSON.stringify([ticket,token,provider,limit,plan.localBks,strategy,config,promptPreview,preview,proposalContext])
 }
 
 export function clearLaunch() {

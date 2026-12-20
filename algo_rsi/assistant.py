@@ -434,6 +434,7 @@ class Assistant:
         else:
             regions = {k: self.context["regions"][k] for k in definition["targets"]}
             context = self.context | {"regions": regions}
+        scope.require_blind(regions, definition | {"message": message})
         if design and generate:
             check(
                 body.get("caseIndependent") is True,

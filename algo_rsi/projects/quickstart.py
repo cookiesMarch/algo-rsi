@@ -8,7 +8,7 @@ from algo_rsi.custom.strategy import BOUNDS, validate
 from algo_rsi.experiment.records import digest
 from algo_rsi.limits import MAX_SEARCH_CALLS
 
-from . import scope
+from . import local_bks, scope
 
 BUDGET_FILE = "rsi-budget.json"
 
@@ -53,8 +53,10 @@ def _ordinary_budget(raw):
     except (ValueError, RecursionError) as error:
         raise ValueError(prefix + "请输入有效且字段唯一的 JSON") from error
     scope.check(isinstance(settings, dict) and settings, prefix + "请提供预算对象")
-    for key in settings.keys() - {"limit", "strategy"}:
+    for key in settings.keys() - {"limit", "strategy", "bks"}:
         raise ValueError(prefix + f"{key[:64]} 不是预算字段")
+    if "bks" in settings:
+        local_bks.validate(settings["bks"])
     if "limit" in settings:
         limit = settings["limit"]
         scope.check(

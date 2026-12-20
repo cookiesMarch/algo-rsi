@@ -1,6 +1,6 @@
 import {baselineReport,candidateCheck,prepared,targetResult} from './preflight.js'
 import {elitePanel,progress as searchProgress} from './strategy.js'
-import {displayObjective,signedPackingGap} from './curve.js'
+import {displayObjective,packingLayout} from './curve.js'
 import {lineage,score} from './lineage.js'
 import {datasetHighlights,datasetResults,runHighlights,solutionReview,exploration,observations,statistics} from './exploration.js'
 import {button, details, h} from './ui.js'
@@ -114,7 +114,7 @@ export function delivery(record,versions,selected,downloads,part) {
   const live=record.status==='running'
   const objective=displayObjective(record)
   const single=singleDataset(record)
-  const packing=signedPackingGap(record)
+  const packing=packingLayout(record,record.baseline)
   const offline=record.mode==='offline'
   const test=record.testReport??record.generalization
   const verified=record.status==='completed' && selected && selected!=='P00' && !record.supplement &&
@@ -140,7 +140,7 @@ export function delivery(record,versions,selected,downloads,part) {
     </div>
   </div>`
   const goal=packing?
-    `在单位正方形内放置 ${record.baseline.artifacts.circles.length} 个互不重叠、允许相切的圆，使半径总和最大。`:
+    `在单位正方形内放置 ${packing.circles.length} 个互不重叠、允许相切的圆，使半径总和最大。`:
     part==='lead'&&!record.study?(record.business?.goal??config.goal??'').replace(/\s+/g,' ').trim():''
   const headline=record.status==='interrupted'?finalDecision:winner.id==='P00'?'尚无改善 · 基线 P00':'实验最佳 '+winner.id
   const chars=[...goal]

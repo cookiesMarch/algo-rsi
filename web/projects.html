@@ -64,6 +64,11 @@
                   <label>评测集<select id="development" required></select></label>
                   <label>测试集（可选）<select id="test"></select></label>
                   <div id="dataset-options"></div>
+                  <label>已知最佳值 BKS（可选）
+                    <input type="number" id="bks" step="any" placeholder="仅本机对照" aria-describedby="bks-origin">
+                    <small id="bks-origin" hidden></small>
+                  </label>
+                  <button type="button" class="link" id="apply-bks" hidden>用作停止目标值</button>
                 </div>
               </details>
               <div id="business-guards" hidden></div>
