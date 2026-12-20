@@ -84,7 +84,7 @@ def native_context(baseline, *, total_distance=False):
     }
 
 
-def prompt(config, regions, context, *, read_only=None, native=False):
+def prompt(config, regions, context, *, read_only=None, native=False, legacy_size=False):
     explanation = ""
     if read_only is not None:
         # Evaluator messages may expose instance values. Send measured outcomes only.
@@ -158,6 +158,8 @@ def prompt(config, regions, context, *, read_only=None, native=False):
             "use the available policy interfaces only. No markdown.\n"
             if native
             else "use the standard library and keep the selected regions within 64 KiB. No markdown.\n"
+            if legacy_size
+            else "use the standard library. No markdown.\n"
         )
         + explanation
         + json.dumps(

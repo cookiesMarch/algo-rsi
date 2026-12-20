@@ -127,6 +127,9 @@ def prepare(
     frozen = replay_record
     if replay_record is not None and replay_record.keys() == {"baseline"}:
         frozen = None
+    # Historical prompt hashes include the former source-size instruction.
+    if frozen is None or "sourcePolicy" in frozen:
+        fields["sourcePolicy"] = "project-budget-v1"
     if strategy.get("qualitySearch"):
         fields["qualityContext"] = quality.policy(strategy, frozen).copy()
     if frozen is not None:
@@ -207,6 +210,7 @@ def quality_prompt(record, start, regions, references, config, score, native):
             "qualitySearch": context,
         },
         read_only=record.get("proposalContext"),
+        legacy_size="sourcePolicy" not in record,
         native=native,
     )
     return prompt, quality.evidence(context, prompt) | audit
@@ -437,6 +441,7 @@ class Trial:
                 "feedback": self.feedback[-8:],
             },
             read_only=self.record.get("proposalContext"),
+            legacy_size="sourcePolicy" not in self.record,
             native=self.native,
         )
         return previous, files, start, prompt

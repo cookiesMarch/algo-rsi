@@ -334,7 +334,7 @@ function setup(meta,{skipped,editing=false}={}) {
   for (const control of $('#guard-settings').querySelectorAll('button,input,select')) control.disabled=full
   $('#judge-tests').hidden=full
   $('#scope > small').textContent=full?'已登记整模块权限，可新增算子、辅助函数或重写主循环。其他文件保持锁定。':
-    '选择不重叠的模块、函数或代码块，最多 16 处，共 64 KiB。未选代码保持不变。'
+    '选择不重叠的模块、函数或代码块，最多 16 处。未选代码保持不变。'
   guardCount()
   $('#paths').innerHTML=fileTree(files)
   $('#file-count').textContent=names.length+' 个文件'+(skipped?'，已跳过 '+skipped+' 项':'')

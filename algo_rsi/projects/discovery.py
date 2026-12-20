@@ -45,7 +45,7 @@ Return exactly one JSON object, no markdown, with "hypothesis" (a short Chinese
 sentence, at most 160 characters) and EITHER "edits" (a list of objects containing
 "region", "before", "after" strings) OR "changes" (map from region to complete module
 source). Use exact supplied region keys. Match each nonempty before exactly once in
-the original parent, without overlap. Keep total module source within 64 KiB."""
+the original parent, without overlap."""
 
 _TEMPLATES = {
     "full_rewrite_user": (
@@ -212,6 +212,8 @@ def _render(material, parent, pool):
     adaptive = "referenceMeaning" in experiment
     independent = adaptive and experiment["explorationType"] == "independent"
     system = _SYSTEM
+    if "sourcePolicy" not in material:
+        system += " Keep total module source within 64 KiB."
     if adaptive:
         system += "\n" + design_tasks.REFERENCE_BASELINE
     if independent:
@@ -288,6 +290,8 @@ def _render(material, parent, pool):
 def sample(record, start, parent, references):
     audit = {}
     material = _material(record, start, references, audit)
+    if "sourcePolicy" in record:
+        material["sourcePolicy"] = record["sourcePolicy"]
     prompt, evidence = _render(
         material, parent, {_sha(p.code): p.code for _, p in references}
     )

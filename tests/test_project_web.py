@@ -43,7 +43,10 @@ def test_folder_filter_limits_and_preview():
           await assert.rejects(readFolder([file(path)]))
         }
         await assert.rejects(readFolder([file('bad.py',1,Buffer.of(0xff))]),/UTF-8/)
-        await assert.rejects(readFolder([file('x.py',1048577)]),/1 MiB/)
+        const big=Buffer.alloc(1048577, 97)
+        const large=await readFolder([file('pkg/x.py',big.length,big)])
+        assert.equal(large.files['pkg/x.py'].length,big.length)
+        await assert.rejects(readFolder([file('dev.json',big.length)]),/1 MiB/)
         await assert.rejects(readFolder(Array.from({length:257},(_,i)=>file(i+'.py'))),/256/)
         await assert.rejects(readFolder(Array.from({length:5},(_,i)=>file(i+'.py',1048576))),/4 MiB/)
     """)

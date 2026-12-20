@@ -31,7 +31,7 @@
             <button type="button" id="review-import" class="link" hidden>查看导入检查</button></div>
           <details>
             <summary>项目格式 · v1</summary>
-            <p>选择可信的非敏感目录。读取 UTF-8 的 .py、.json、.csv、.toml、.md、.txt、.lock、.yaml、.yml、.ini、.cfg，略过隐藏项、缓存与常见虚拟环境。最多 256 个文件，单个 1 MiB，合计 4 MiB。本机保存快照，原目录不变。</p>
+            <p>选择可信的非敏感目录。读取 UTF-8 的 .py、.json、.csv、.toml、.md、.txt、.lock、.yaml、.yml、.ini、.cfg，略过隐藏项、缓存与常见虚拟环境。最多 256 个文件，非 Python 文件每份不超过 1 MiB，合计 4 MiB。本机保存快照，原目录不变。</p>
             <p>支持标准库、本地模块和已登记的 uv 离线依赖。求解入口 <code>solve(payload)</code> 接收并返回 JSON 兼容值。独立文件中的 <code>evaluate(run, data)</code> 收到整份数据，可多次调用 <code>run(payload)</code> 并汇总结果。CSV 解析为字符串字典列表。</p>
             <pre>{"valid":true, "score":12, "direction":"min", "metrics":{"loss":2}, "feedback":"开发误差降低", "artifacts":{}}</pre>
             <p>可用 <code># EVOLVE-BLOCK-START: name</code> 到 <code># EVOLVE-BLOCK-END: name</code> 标记可改代码。可选 rsi.json 指定入口和目标，rsi-checks.json 存放评测器自测。</p>
@@ -86,7 +86,7 @@
                   <pre id="source-text"></pre>
                 </div>
               </div>
-              <small>选择不重叠的模块、函数或代码块，最多 16 处，共 64 KiB。未选代码保持不变。</small>
+              <small>选择不重叠的模块、函数或代码块，最多 16 处。未选代码保持不变。</small>
             </div>
             <div id="dependencies" hidden></div>
             <div id="judge-tests"></div>

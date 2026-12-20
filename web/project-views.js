@@ -31,8 +31,11 @@ export async function readFolder(items) {
     const path=parts.join('/')
     if (chosen.has(path)) throw Error('项目中有重复文件')
     total+=file.size
-    if (file.size>1048576 || total>4194304 || chosen.size>=256) {
-      throw Error('请选择更小的项目，最多 256 个文件，单个 1 MiB，合计 4 MiB')
+    if (!/\.py$/i.test(name) && file.size>1048576) {
+      throw Error('非 Python 文件每份不能超过 1 MiB')
+    }
+    if (total>4194304 || chosen.size>=256) {
+      throw Error('请选择更小的项目，最多 256 个文件，合计 4 MiB')
     }
     chosen.set(path,file)
   }

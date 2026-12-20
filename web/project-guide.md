@@ -79,7 +79,7 @@ outputs 按调用顺序替代 run 的返回值。score 为预期主分，null �
 
 ## 环境与预算
 
-仅导入可信、无敏感信息的 UTF-8 文本项目。最多 256 个文件，单个 1 MiB，
+仅导入可信、无敏感信息的 UTF-8 文本项目。最多 256 个文件，非 Python 文件每份不超过 1 MiB，
 合计 4 MiB。导出时会写入已确认的 rsi.json，须为它预留空间。
 本机执行需要 macOS sandbox-exec、Python 3.12 和 uv。
 可使用标准库和仓库内的 Python 模块。需要外部包时在 pyproject.toml 的

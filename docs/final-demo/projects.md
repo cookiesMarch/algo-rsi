@@ -39,7 +39,7 @@ uv sync --frozen
 uv run --frozen python -m algo_rsi.server --port 8812 --data-dir "$HOME/.algo-rsi/runs"
 ```
 
-见[接入规范 v1](../../web/project-guide.md)和[模板](../../examples/project-template)。项目用 Python 3.12 标准库和仓内模块，也可确认使用已登记的固定版本依赖。uv 仅从离线缓存创建临时环境，不运行项目安装脚本。整仓导入指受支持的文本快照，最多 256 个文件，单文件 1 MiB，总计 4 MiB。支持 UTF-8 的 py、json、csv、toml、md、txt、lock、yaml、yml、ini、cfg。跳过隐藏目录、缓存、常见虚拟环境和构建产物。仅登记可信目录，避免符号链接。应用不会把修改写回原仓。其他平台可查看已有回放，执行与复算依赖 macOS 的 sandbox-exec。
+见[接入规范 v1](../../web/project-guide.md)和[模板](../../examples/project-template)。项目用 Python 3.12 标准库和仓内模块，也可确认使用已登记的固定版本依赖。uv 仅从离线缓存创建临时环境，不运行项目安装脚本。整仓导入指受支持的文本快照，最多 256 个文件，总计 4 MiB，非 Python 文件每份不超过 1 MiB。支持 UTF-8 的 py、json、csv、toml、md、txt、lock、yaml、yml、ini、cfg。跳过隐藏目录、缓存、常见虚拟环境和构建产物。仅登记可信目录，避免符号链接。应用不会把修改写回原仓。其他平台可查看已有回放，执行与复算依赖 macOS 的 sandbox-exec。
 
 ### 单个实例
 
@@ -62,7 +62,7 @@ def solve(payload):
     return result
 ```
 
-在文件树中选两个块，或在配置中指定 `solver.py#block:scale` 和 `solver.py#block:prediction`。也可使用 `solver.py#function:solve` 或 `solver.py#module`。不得选择互相重叠的范围，最多 16 个，合计 64 KiB。函数选区包含装饰器和定义。固定评测器、数据与其他代码不能作为补丁目标。
+在文件树中选两个块，或在配置中指定 `solver.py#block:scale` 和 `solver.py#block:prediction`。也可使用 `solver.py#function:solve` 或 `solver.py#module`。不得选择互相重叠的范围，最多 16 个。函数选区包含装饰器和定义。固定评测器、数据与其他代码不能作为补丁目标。
 
 评测器读取阶段数据。JSON 使用原始数据类型，CSV 以保留字符串的字典列表传入。每次调用 `run(payload)` 在新进程执行一遍求解器。任务可自行维护仿真状态、选择滚动窗口、聚合指标或提前判无效。下面的例子对含 x 和 y 的数组计算最大绝对误差。
 

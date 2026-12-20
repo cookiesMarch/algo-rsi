@@ -151,3 +151,28 @@ def test_disjoint_compares_numeric_ids_without_rounding():
     for value in ["9007199254740993", "9007199254740993.0", "90071992547409930e-1"]:
         with pytest.raises(ValueError):
             task.disjoint(files | {"t.csv": "id\n" + value}, "d.csv", "t.csv")
+
+
+def test_python_size_uses_project_budget_and_keeps_edit_boundaries(tmp_path):
+    from algo_rsi.projects import scope, worker
+
+    source = "# " + "字" * 360_000 + "\n" + BASE["pkg/a.py"]
+    files = BASE | {"pkg/a.py": source}
+    cfg = config() | {"targets": ["pkg/a.py#module", B]}
+    for name, text in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(exist_ok=True)
+        p.write_text(text)
+    assert scope.directory(tmp_path) == files
+    regions = validate(files, cfg)
+    assert regions["pkg/a.py#module"] == source
+    assert "64 KiB" not in worker.prompt(cfg, regions, {})
+    edited = apply(files, cfg, {"pkg/a.py#module": source + "# changed\n"})
+    assert edited["pkg/a.py"].endswith("# changed\n")
+    assert edited["score.py"] == BASE["score.py"]
+    with pytest.raises(ValueError, match="1 MiB"):
+        scope.tree(files | {"large.csv": "a" * (1024**2 + 1)})
+    with pytest.raises(ValueError, match="4 MiB"):
+        scope.tree(files | {"big.py": "#" * (4 * 1024**2)})
+    with pytest.raises(ValueError, match="4 MiB"):
+        apply(files, cfg, {B: "#" * (4 * 1024**2)})

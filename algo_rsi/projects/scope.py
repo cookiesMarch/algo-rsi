@@ -10,7 +10,6 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 from algo_rsi.experiment.records import digest
-from algo_rsi.limits import MAX_SOURCE_BYTES
 
 EXTENSIONS = {
     ".py",
@@ -43,6 +42,16 @@ REQUIRED = {
 }
 FIELDS = REQUIRED | {"solverSeconds", "searchGuards"}
 SOLVE_LIMIT = 3
+PROJECT_BYTES = 4 * 1024**2
+NON_CODE_BYTES = 1024**2
+
+
+def _check_size(path, size, total):
+    check(total <= PROJECT_BYTES, "项目文本合计不能超过 4 MiB")
+    check(
+        path.suffix.lower() == ".py" or size <= NON_CODE_BYTES,
+        "非 Python 文件每份不能超过 1 MiB",
+    )
 
 
 def solve_limit(config):
@@ -100,10 +109,8 @@ def tree(files, *, reserved=0):
         paths.add(key)
         n = len(value.encode())
         size += n
-        check(
-            "\0" not in value and n <= 1024**2 and size <= 4 * 1024**2,
-            "须为 UTF-8 文本，每份不超过 1 MiB，合计不超过 4 MiB",
-        )
+        check("\0" not in value, "须为不含空字符的 UTF-8 文本")
+        _check_size(p, n, size)
     check(
         not any(str(p) in paths for key in paths for p in PurePosixPath(key).parents),
         "文件和目录同名",
@@ -114,23 +121,22 @@ def tree(files, *, reserved=0):
 def directory(root: Path):
     check(root.is_dir() and not root.is_symlink(), "请指定可信的项目目录")
     files = {}
+    total = 0
     for parent, dirs, names in root.walk():
         dirs[:] = [n for n in dirs if not n.startswith(".") and n not in SKIP]
         for name in names:
             path = parent / name
             if name.startswith(".") or path.suffix.lower() not in EXTENSIONS:
                 continue
-            check(
-                not path.is_symlink()
-                and path.is_file()
-                and path.stat().st_size <= 1024**2,
-                "不支持链接或过大的项目文件",
-            )
-            files[path.relative_to(root).as_posix()] = path.read_bytes().decode("utf8")
-            check(
-                len(files) <= 256 and sum(map(len, files.values())) <= 4 * 1024**2,
-                "请缩小项目范围",
-            )
+            check(not path.is_symlink() and path.is_file(), "不支持链接或特殊文件")
+            check(len(files) < 256, "请缩小项目范围")
+            size = path.stat().st_size
+            _check_size(path, size, total + size)
+            with path.open("rb") as stream:
+                content = stream.read(PROJECT_BYTES - total + 1)
+            total += len(content)
+            _check_size(path, len(content), total)
+            files[path.relative_to(root).as_posix()] = content.decode("utf8")
     return tree(files)
 
 
@@ -278,10 +284,6 @@ def preview(files, cfg):
         lines = io.StringIO(files[name], newline="").readlines()
         for a, b, k in regions:
             result[k] = "".join(lines[a:b])
-    check(
-        sum(len(s.encode()) for s in result.values()) <= MAX_SOURCE_BYTES,
-        "所选源码合计不能超过 64 KiB",
-    )
     return result
 
 
