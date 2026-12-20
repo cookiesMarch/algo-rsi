@@ -92,6 +92,11 @@ def prepare(
     check_depot: bool = True,
     policy: str | None = None,
 ) -> dict:
+    if mode == "codex":
+        from algo_rsi.agent import settings
+
+        if settings.current().provider != "codex":
+            raise ValueError("旧版固定 Codex 演示不支持 Qoder，请从项目工作台创建实验")
     problem = resolve(scenario)
     source = problem.adapter.project(root)
     problem.check_source(source["files"])

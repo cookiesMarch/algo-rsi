@@ -3,68 +3,97 @@
 from test_budget_views import render
 
 
-def test_project_search_modes_and_budget_changes_are_explicit():
+def test_adaptive_project_import_and_reuse_preserve_budget_and_user_edits():
     render(r"""
         const nodes={}
         const events={}
         const field=id=>nodes['#'+id]
         global.document={querySelector:key=>nodes[key]}
-        const root=nodes['#strategy']={dataset:{qualitySearch:'',followNewBest:''},
+        const root=nodes['#strategy']={dataset:{qualitySearch:''},
           addEventListener:(type,listener)=>events[type]=listener,
           dispatchEvent:ev=>events[ev.type](ev),
           querySelectorAll:()=>[]}
         for (const id of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions',
-          'preview','advanced','searchMode','search-mode-help','followNewBest','followup-help',
-          'budget-advice','apply-budget-advice','solverSeconds']) {
-          nodes['#'+id]={id,value:'',checked:false,get valueAsNumber(){return Number(this.value)},
-            validity:{valid:true},classList:{toggle(){}},focus(){this.focused=true}}
+          'preview','advanced','solverSeconds']) {
+          nodes['#'+id]={id,value:'',get valueAsNumber(){return Number(this.value)},classList:{toggle(){}}}
         }
+        const edit=(id,value)=>{
+          field(id).value=value
+          events.input({target:field(id)})
+        }
+        const importProject=(settings,editing=false)=>events['strategy:project']({detail:{settings,editing}})
         field('limit').value=2
-        field('searchMode').value='classic'
         configure(search)
-        const [basic,advanced]=root.innerHTML.split('id="advanced"')
-        assert.doesNotMatch(basic,/id="searchMode"/)
-        assert.match(advanced,/id="searchMode"/)
-        assert.match(advanced,/OpenEvolve 原生采样/)
-        assert.match(advanced,/自适应搜索/)
-        assert.equal(Object.hasOwn(strategyInput(),'qualitySearch'),false)
-        const settings={limit:60,maxCalls:100,maxIterations:100,
-          strategy:{...search.presets.deep,iterations:40,patience:0,migrationInterval:10,
-            target:15,seconds:900}}
+        assert.doesNotMatch(root.innerHTML,/搜索方式|followNewBest|采用预算建议|apply-budget-advice|搜索强度|data-preset/)
+        assert.equal(strategyInput().qualitySearch,true)
+        assert.equal(strategyInput().searchMode,'adaptive')
+
+        // Registered sources and matched folder uploads both supply nativeSearch.
+        const {readFileSync}=await import('node:fs')
+        const original=JSON.parse(readFileSync('examples/gh1000-e/strategy.json','utf8'))
+        const settings={...original,maxCalls:100,maxIterations:100}
+        const snapshot=structuredClone(settings)
         field('solverSeconds').value=5
-        events['strategy:project']({detail:{settings}})
-        const original=strategyInput()
-        assert.equal(original.migrationInterval,10)
-        assert.match(field('budget-advice').textContent,/5 岛、种群 41、精英 10、每 4 代迁移 10%/)
-        field('followNewBest').checked=true
-        assert.equal(strategyInput().followNewBest,true)
-        for (const mode of ['native','quality','adaptive']) {
-          field('searchMode').value=mode
-          events.input({target:field('searchMode')})
-          const extras=mode==='quality'?{qualitySearch:true}:{qualitySearch:true,searchMode:mode}
-          assert.deepEqual(strategyInput(),{...original,...extras})
-          assert.equal(field('followNewBest').disabled,true)
-        }
-        assert.match(field('search-mode-help').textContent,/近期开发集反馈.*剩余预算/)
-        assert.doesNotMatch(field('search-mode-help').textContent,/每 20 次/)
-        events.click({target:{id:'apply-budget-advice',closest:()=>null}})
-        const applied={...original,qualitySearch:true,searchMode:'adaptive',
-          population:41,archive:10,migrationInterval:4}
-        assert.deepEqual(strategyInput(),applied)
+        importProject(settings)
+        const applied={...original.strategy,qualitySearch:true,searchMode:'adaptive',
+          islands:5,population:41,archive:10,migrationInterval:4,migrationRate:10}
+        const registered={...applied,iterations:60,islands:6,population:61,archive:15,migrationInterval:5}
+        assert.deepEqual(strategyInput(),registered)
         assert.equal(field('limit').value,60)
         assert.equal(field('solverSeconds').value,5)
-        assert.equal(field('islands').focused,true)
-        assert.equal(field('apply-budget-advice').hidden,true)
-        events['strategy:project']({detail:{settings:{...settings,strategy:applied}}})
+        const plan={config:{direction:'min'},baseline:{score:100},strategy:registered,limit:60,
+          originalStrategy:settings.strategy}
+        assert.match(confirmation(plan),/超时未完成的提案不参与选优/)
+        assert.match(confirmation(plan),/经典搜索.*自适应搜索/)
+        assert.match(confirmation(plan),/有效迭代上限 40 → 60/)
+        assert.match(confirmation(plan),/最多 60 轮有效迭代，不超过实际请求次数/)
+        edit('limit',40)
         assert.deepEqual(strategyInput(),applied)
-        assert.match(summary({strategy:applied,limit:60}),/自适应搜索/)
-        events['strategy:project']({detail:{settings:{...settings,limit:2}}})
-        assert.equal(field('searchMode').value,'classic')
-        assert.match(field('budget-advice').textContent,/1 岛、种群 3、精英 1、关闭迁移/)
-        assert.equal(field('apply-budget-advice').hidden,false)
-        assert.equal(strategyInput().islands,5)
-        events['strategy:project']({detail:{}})
-        assert.equal(field('searchMode').value,'adaptive')
+        assert.match(confirmation({...plan,strategy:applied,limit:40}),/5 岛.*种群 41.*精英 10.*每 4 代迁移 10%/)
+
+        edit('limit',2)
+        assert.deepEqual(strategyInput(),{...applied,iterations:2,islands:1,population:3,archive:1,
+          migrationRate:0,migrationInterval:2})
+        edit('limit',60)
+        assert.deepEqual(strategyInput(),registered)
+        edit('population',3)
+        assert.equal(strategyInput().islands,3)
+        assert.equal(strategyInput().archive,3)
+        edit('islands',4)
+        assert.throws(()=>strategyInput(),/种群容量不能小于岛屿数或精英容量/)
+        assert.equal(field('islands').value,4)
+        assert.equal(field('population').value,3)
+        assert.equal(field('advanced').open,true)
+        edit('population',75)
+        edit('archive',16)
+        edit('islands',3)
+        edit('migrationInterval',9)
+        edit('migrationRate',7)
+        edit('seed',350)
+        edit('seconds',600)
+        edit('target',55)
+        edit('limit',30)
+        importProject(structuredClone(settings),true)
+        assert.deepEqual(strategyInput(),{...original.strategy,iterations:30,seconds:600,target:55,
+          qualitySearch:true,searchMode:'adaptive',population:75,archive:16,islands:3,
+          migrationInterval:9,migrationRate:7,seed:350})
+        assert.equal(field('limit').value,30)
+        assert.deepEqual(settings,snapshot)
+
+        // A reused draft requires a new limit, never an inherited authorization.
+        for (const legacy of [{followNewBest:true},{qualitySearch:true},
+          {qualitySearch:true,searchMode:'native'},{}]) {
+          importProject({strategy:{...original.strategy,iterations:5,patience:3,...legacy},reused:true})
+          assert.equal(field('limit').value,'')
+          edit('limit',40)
+          assert.deepEqual(strategyInput(),applied)
+        }
+        importProject({...settings,limit:null})
+        assert.equal(field('limit').value,'')
+        edit('limit',40)
+        assert.deepEqual(strategyInput(),applied)
+        importProject(null)
+        assert.equal(strategyInput().searchMode,'adaptive')
         assert.equal(strategyInput().iterations,2)
     """)
 
@@ -157,6 +186,9 @@ def test_quality_search_authorization_and_actual_lineage():
         assert.match(nativeHtml,/OpenEvolve 原生采样/)
         assert.match(nativeHtml,/OpenEvolve 原生参考/)
         assert.doesNotMatch(nativeHtml,/参考内容省略明细/)
+        const exchanged={...native,selectionEvidence:{exchangeReference:'P10'},references:[{id:'P10',role:'native'}]}
+        assert.match(researchDetail(record,exchanged),/跨分支补充参考/)
+        assert.doesNotMatch(researchDetail(record,{...exchanged,references:[{id:'P10',promptWithheld:true}]}),/跨分支补充参考/)
         const adaptive={...native,parentSelection:'adaptive',selectionEvidence:{arm:'diverse'},
           references:[{...native.references[0],omittedGroups:1,omittedUnits:4,omittedHunks:2}]}
         const adaptiveHtml=researchDetail(record,adaptive)

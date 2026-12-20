@@ -402,3 +402,65 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def guard_definitions(files, config, study):
+    """Display hints only. Never execute the evaluator to obtain metric labels."""
+    if study:
+        return gh_study.guard_definitions(study)
+    name, _, entry = config.get("evaluator", "").partition(":")
+    if not name or name not in files or not entry:
+        return {}
+    try:
+        tree = ast.parse(files[name])
+    except (ValueError, SyntaxError, RecursionError):
+        return {}
+    keys, labels = set(), {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Dict)
+            and any(
+                isinstance(t, ast.Name) and t.id == "METRIC_LABELS"
+                for t in node.targets
+            )
+        ):
+            labels = {
+                key.value: val.value.strip()
+                for key, val in zip(node.value.keys, node.value.values, strict=True)
+                if isinstance(key, ast.Constant)
+                and isinstance(key.value, str)
+                and isinstance(val, ast.Constant)
+                and isinstance(val.value, str)
+                and 0 < len(val.value.strip()) <= 60
+            }
+        if isinstance(node, ast.FunctionDef) and node.name == entry:
+            for statement in knowledge._statements(node):
+                if isinstance(statement, ast.Return):
+                    metrics = knowledge._fields(statement.value).get("metrics")
+                    if isinstance(metrics, ast.Dict):
+                        keys.update(
+                            k.value
+                            for k in metrics.keys
+                            if isinstance(k, ast.Constant) and isinstance(k.value, str)
+                        )
+    # A metric name alone cannot establish its unit or aggregation.
+    goal = config.get("goal", "")
+    terms = {"peak_error": "单点最大绝对误差", "lost": "缺货总件数", "vehicles": "车次"}
+    result = {}
+    for key in sorted(keys):
+        label = labels.get(key)
+        source = "METRIC_LABELS"
+        if not label and terms.get(key) and terms[key] in goal:
+            label = terms[key]
+            source = "目标描述与评测器指标推断"
+        if label:
+            result[key] = {
+                "label": label,
+                "group": key,
+                "scope": "metric",
+                "index": None,
+                "count": None,
+                "source": f"{name} · {source}",
+            }
+    return result

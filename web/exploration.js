@@ -116,7 +116,7 @@ export function solutionReview(record,winner) {
   return `<section class="solution-check"><h3>保存结果与限时重跑</h3>
     <p>${link(winner)} 原始${h(label)} ${h(review.saved)}，独立复核保存的解得到 <b>${h(review.recheck)}</b>。
     同版代码限时重跑得到 <b>${h(review.rerun)}</b>。</p>
-    <p class="note">${review.rerun!==review.saved?'重跑结果与原记录不同。':''}保存解复核仅检验该解，限时重跑无法保证得到同样的结果。完整实验的复算状态请查看离线复算。</p></section>`
+    <p class="note">${review.rerun!==review.saved?'重跑结果与原记录不同。':''}保存解复核仅检验该解，限时重跑无法保证得到同样的结果。${record.showcase?'公开回放未包含完整复算所需的原始材料。':'完整实验的复算状态请查看离线复算。'}</p></section>`
 }
 
 function datasetComparison(record,winner) {

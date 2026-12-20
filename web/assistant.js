@@ -283,7 +283,7 @@ function definition() {
     </details>${scope()}${checkSummary()}${policy()}`+
       (state.designer?designMessage()+attachments():''),
     state.designer?button('preview','预览发送内容','primary'):
-      button('discuss','与 Codex 讨论','link')+(state.action==='reuse'?localActions():button('rule-review','核对评测方案','primary'))]
+      button('discuss','与设计师讨论','link')+(state.action==='reuse'?localActions():button('rule-review','核对评测方案','primary'))]
 }
 
 function scalarFields() {
@@ -325,7 +325,7 @@ function attachments() {
   if (!names.length && sample==null) return ''
   const count=state.read.length+Number(state.sample)
   return `<details id="assistant-context" ${count?'open':''}><summary>可选上下文 · 只读文件与开发样例</summary>
-    <small>默认不发送额外文件或样例。勾选并授权后，会向 Codex 发送所选评测器、代码或开发样例。只读文件不加入可进化范围。</small>
+    <small>默认不发送额外文件或样例。勾选并授权后，会向选定的模型服务发送所选评测器、代码或开发样例。只读文件不加入可进化范围。</small>
     ${names.map(name=>`<div class="assistant-source">
       ${check(`name="read" value="${h(name)}" ${state.read.includes(name)?'checked':''}`,h(name))}
       <details><summary>查看</summary><pre>${h(sources[name])}</pre></details></div>`).join('')}
@@ -373,7 +373,7 @@ function editCode() {
     ${fields.map(([key,label])=>`<label>${label}<textarea id="assistant-${key}" rows="6"
       class="assistant-code" spellcheck="false">${h(state[key])}</textarea></label>`).join('')}
     <label class="checker-load">从 .py 文件载入检查函数<input id="assistant-load-checker" type="file" accept=".py"></label>
-    ${state.modelExamples?'':`<details id="assistant-generate"><summary>用 Codex 生成${extra?'检查函数':'检查与评分函数'}</summary>
+    ${state.modelExamples?'':`<details id="assistant-generate"><summary>用模型生成${extra?'检查函数':'检查与评分函数'}</summary>
       ${attachments()}${check('id="assistant-confirm"','已确认实验定义，生成结果将替换上方编辑内容')}
       ${button('preview','预览生成请求','secondary',true)}</details>`}`,
     (state.modelExamples?button('discuss','继续讨论'):button('next','返回定义'))+
@@ -394,10 +394,11 @@ function changes() {
 }
 
 function preview() {
-  return [`<b>本轮将发送给 Codex 的内容</b>
+  const provider=state.pending.provider==='qoder'?'Qoder':'Codex'
+  return [`<b>本轮将发送给 ${provider} 的内容</b>${state.pending.model?'<small>'+h(state.pending.model)+'</small>':''}
     <small>请检查选中代码与数据是否含敏感信息。独立测试集仅在本机使用。</small>
     <pre id="assistant-payload" tabindex="0">${h(JSON.stringify(state.pending.payload,null,2))}</pre>
-    ${check('id="assistant-consent"','已核对内容，同意本次发送并调用 Codex 1 次')}`,
+    ${check('id="assistant-consent"','已核对内容，同意本次发送并调用 '+provider+' 1 次')}`,
     button('back','返回修改')+button('send',state.pending.body.mode==='chat'?'发送消息':'发送并生成','primary',true)]
 }
 
@@ -564,16 +565,16 @@ async function preparePreview() {
     ...(designTests?{designTests:true}:{}),
     ...(designTests&&generate?{confirmationToken:state.confirmationToken,caseIndependent:true}:{})}
   const current=state
-  const {payload}=await request('preview',body)
+  const {payload,provider,model}=await request('preview',body)
   requireFresh(current)
-  current.pending={body,payload}
+  current.pending={body,payload,provider,model}
 }
 
 async function send() {
   if (!state.pending || !$('consent').checked) return
   $('consent').checked=false
   $('send').disabled=true
-  $('status').textContent='正在等待 Codex 回复…'
+  $('status').textContent='正在等待模型回复…'
   const {body}=state.pending
   const current=state
   const result=await request('turn',{...body,consent:true})

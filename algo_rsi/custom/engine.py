@@ -22,7 +22,7 @@ from openevolve.config import (
 from openevolve.database import Program, ProgramDatabase
 from openevolve.process_parallel import ProcessParallelController
 
-from algo_rsi.agent import CodexAgent, routing
+from algo_rsi.agent import CodexAgent, routing, settings
 from algo_rsi.agent.provider import matches_model
 from algo_rsi.engine import BLOCKING_ERRORS
 from algo_rsi.limits import MAX_ATTEMPTS, MAX_SEARCH_CALLS, MAX_SOURCE_BYTES
@@ -74,7 +74,11 @@ def _controller(
     # The source is encoded as JSON inside the CLI's JSON event stream.
     options = {"output_limit": 768 * 1024} if policy else {}
     agent = {
-        name: CodexAgent(model=name, timeout=90, **options)
+        name: settings.client(
+            routing.provider_of(model_policy),
+            name,
+            codex=lambda m: CodexAgent(model=m, timeout=90, **options),
+        )
         for name in model_policy["weights"]
     }
     length = MAX_SOURCE_BYTES if policy else runtime.LEGACY_SOURCE_BYTES
@@ -337,7 +341,12 @@ async def _run(
                 != hashlib.sha256(prompt.encode()).hexdigest()
             ):
                 raise ValueError("prompt_mismatch")
-            if not matches_model(receipt, requested, strict=True):
+            if not matches_model(
+                receipt,
+                requested,
+                strict=True,
+                provider=routing.provider_of(model_policy),
+            ):
                 raise ValueError("model_mismatch")
             verdict = receipt["status"]
             if verdict == "ok":

@@ -48,7 +48,7 @@ def disjoint(files, dev, test):
     scope.check(a and b and not (a & b), "开发集与独立集不能为空或含相同实例")
 
 
-def score(files, config, candidate=None, *, test=False, site=None):
+def score(files, config, candidate=None, *, test=False, site=None, solve_times=None):
     if not test and timed.matches(files, config):
         scope.check("solverSeconds" not in config, "此任务固定使用 5 秒求解时限")
         scope.check("environment" not in config, "此固定任务使用预设依赖环境")
@@ -76,6 +76,7 @@ def score(files, config, candidate=None, *, test=False, site=None):
             if environment.long_task(config)
             else scope.solve_limit(config),
             dependency_site=dependency_site,
+            solve_times=solve_times,
         )
     # Old plans required an auxiliary metric to be present in both stages.
     # Preserve that evaluation contract for existing records.
@@ -142,10 +143,10 @@ def enforce_search_guards(result, config, baseline_metrics):
     }
 
 
-def measure(files, config, candidate, *, test=False, site=None):
+def measure(files, config, candidate, *, test=False, site=None, solve_times=None):
     try:
         return score(
-            files, config, candidate, test=test, **({"site": site} if site else {})
+            files, config, candidate, test=test, site=site, solve_times=solve_times
         )
     except (ValueError, RuntimeError, OSError):
         return {

@@ -4,7 +4,7 @@ import json
 from math import nextafter
 
 from algo_rsi.projects.phase_schedule import decide
-from algo_rsi.projects.search_signals import describe
+from algo_rsi.projects.search_signals import concentration, describe, structure_profile
 
 
 def _record(*, score=10.0, direction="min"):
@@ -18,7 +18,7 @@ def _record(*, score=10.0, direction="min"):
     }
 
 
-def _append(record, source, score, *, observation=None, **extra):
+def _append(record, source, score, *, observation=None, coarse=False, **extra):
     index = len(record["events"]) + 1
     evaluation = {"valid": True, "score": score, "searchObservation": observation}
     record["events"].append(
@@ -29,7 +29,9 @@ def _append(record, source, score, *, observation=None, **extra):
             "elapsed": 10 * index,
             "verdict": "rejected",
             "evaluation": evaluation,
-            "mechanismSignals": describe({"solve.py": source}, evaluation),
+            "mechanismSignals": describe(
+                {"solve.py": source}, evaluation, coarse=coarse
+            ),
             **extra,
         }
     )
@@ -153,3 +155,62 @@ def test_constraints_and_replay_only_read_completed_development_feedback():
     run["holdout"] = {"best": 0}
     assert _decision(json.loads(json.dumps(run)), 5) == expected
     assert _decision(run)["stale"] == 4
+
+
+def test_coarse_profile_emits_only_buckets_and_leaves_legacy_signals_unchanged():
+    source = {
+        "private_path.py": "import private_module\nreturn private_module.method(42)"
+    }
+    legacy = describe(source, None)
+    assert set(legacy) == {"representation", "control", "mechanism"}
+    signals = describe(source, None, coarse=True)
+    profile = structure_profile(signals)
+    assert profile == signals.pop("structureProfile")
+    assert structure_profile(signals) == {}
+    assert structure_profile({"structureProfile": profile | {"private": 2}}) == {}
+    assert structure_profile({"structureProfile": profile | {"update": True}}) == {}
+    assert signals == legacy
+    renamed = {"other.py": "import other_module\nreturn other_module.run(357)"}
+    assert describe(renamed, None, coarse=True)["structureProfile"] == profile
+    assert len(profile) == 8
+    assert all(type(value) is int and 0 <= value <= 4 for value in profile.values())
+    assert describe(source | {"broken": "def ???"}, None, coarse=True) == {}
+
+
+def test_profile_detects_stale_cross_branch_variants_after_replay():
+    run = _record()
+    for body in (
+        "return max(values) + 2",
+        "return min(values) - 3",
+        "return sum(values) * 4",
+        "return round(values) / 5",
+    ):
+        _append(run, body, 11, coarse=True)
+    assert len({e["mechanismSignals"]["mechanism"] for e in run["events"]}) == 4
+    assert _decision(run)["signals"]["concentration"] == "similar_structure_profile"
+    expected = _decision(run)
+    assert expected["reason"] == "concentration"
+    assert expected["weights"] == [10, 35, 15, 40]
+    assert _decision(json.loads(json.dumps(run))) == expected
+    for event in run["events"]:
+        event["selectionEvidence"] = {"branch": "P00"}
+    assert concentration(run["events"]) is None
+
+
+def test_profile_abstains_on_behavior_conflicts_and_structurally_different_code():
+    run = _record()
+    for index, body in enumerate(
+        ("return f(x) + 1", "return f(x) - 1", "return f(x) * 2", "return f(x) / 2")
+    ):
+        _append(run, body, 11, coarse=True)
+    assert concentration(run["events"]) == "similar_structure_profile"
+    run["events"][0]["behavior"] = {"coverage": 0.25, "timing": 0.8}
+    run["events"][2]["mechanismSignals"]["behavior"] = {"timing": 0.2}
+    assert concentration(run["events"]) is None
+
+    del run["events"][0]["behavior"]
+    distinct = "return {i: {x: y for x in xs} for i in it if i in groups}"
+    run["events"][2]["mechanismSignals"] = describe(
+        {"solve.py": distinct}, None, coarse=True
+    )
+    assert concentration(run["events"]) is None

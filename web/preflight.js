@@ -1,5 +1,5 @@
 import {packingGap,signedPackingGap} from './curve.js'
-import {details,h,icon} from './ui.js'
+import {businessGuards,details,h,icon} from './ui.js'
 import {phasedSearch,summary} from './strategy.js'
 import {isNativeStudy,studyAlgorithm,studyScoreLabel} from './gh-results.js'
 import {selftestGateMessage,testRowText} from './selftest.js'
@@ -197,7 +197,12 @@ export function baselineReport(record,open=false,detail='') {
     ])+check.detail+detail+'</details>'
 }
 
-export function rules(config) {
+export function rules(config,plan) {
+  if (plan) {
+    const review=config.test?`独立测试集 ${h(config.test)}。冻结后主分须严格改善。`:'没有独立测试集，泛化能力未验证。'
+    return businessGuards(config,plan)+review
+  }
+  // Historical result pages don't carry inspection metadata.
   const directions=guards=>Object.entries(guards??{}).map(([name,d])=>h(name)+(d==='min'?' 不增加':' 不减少'))
   const search=directions(config.searchGuards), holdout=directions(config.guards)
   const review=config.test ? `独立测试集 ${h(config.test)}。冻结后主分须严格改善${holdout.length?'，且 '+holdout.join('、'):''}。` :
@@ -214,11 +219,11 @@ function holdoutReuse({holdoutReuse: use}) {
 function holdout(plan) {
   const {config,testCount,testHash,testSha256}=plan
   if (!(config?config.test:testCount)) {
-    const note=config && Object.keys(config.searchGuards??{}).length
-      ? rules(config) : '单数据集 · 可下载实验最佳，泛化未验证。'
-    return `<p class="note">${note}</p>`
+    if (config && (Object.keys(config.searchGuards??{}).length || Object.keys(config.guards??{}).length))
+      return `<div class="note">${rules(config,plan)}</div>`
+    return '<p class="note">单数据集 · 可下载实验最佳，泛化未验证。</p>'
   }
-  const text=config?rules(config):`独立测试集 ${h(testCount)} 例。总分须严格改善，任一例退化就保留基线。`
+  const text=config?rules(config,plan):`独立测试集 ${h(testCount)} 例。总分须严格改善，任一例退化就保留基线。`
   return `<div class="holdout">${text}
     <p>${isNativeStudy(plan.study)?'搜索完成后，若出现开发赢家则冻结该版本再复评。':'至少两轮有效迭代且出现开发赢家后，冻结赢家再复评。'}</p>
     ${holdoutReuse(plan)}
@@ -311,6 +316,14 @@ function selftestSummary({selftestGate:gate,selftest}) {
   </details>`
 }
 
+function concurrency(plan) {
+  if (plan.candidateWorkers!==2) return ''
+  const solve=plan.solveSlots===2?'可同时求解 2 个候选。':
+    plan.solveSlots===1&&plan.study?.workers?`每次求解 1 个候选，批内 ${h(plan.study.workers)} 例并行。`:
+    plan.solveSlots===1 || plan.config?.solverSeconds || plan.config?.environment || plan.trustedBenchmark?'限时求解依次执行。':''
+  return `<p>最多 2 份提案并行，先完成先入库。${solve}已发请求均计次。</p>`
+}
+
 // Display only the measured plan. Authorization is a separate, explicit action.
 export function prepared(plan, busy, detail) {
   const config=plan.config??plan.inputs
@@ -328,7 +341,7 @@ export function prepared(plan, busy, detail) {
     <div id="testInfo">${holdout(plan)}</div>
     ${plan.datasetSha256?details('开发集 SHA-256',plan.datasetSha256):''}
     <section class="authorization"><div><h2>进化策略 · ${config.direction==='min'?'越低越好':'越高越好'}</h2>
-      ${summary(params,plan)}${plan.candidateWorkers===2?'<p>最多 2 份提案并行，先完成先入库。限时求解依次执行，已发请求均计次。</p>':''}
+      ${summary(params,plan)}${concurrency(plan)}
       ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
     </div>
     <button type="button" class="primary" data-act="${action}" ${busy||incomplete||blocked?'disabled':''}>${busy?'已有实验运行中':plan.selftestGate?.status==='restricted'?'旧版仅支持本地预检':blocked?'自测通过后才能启动':'核对并启动进化'}</button>
@@ -351,9 +364,10 @@ export function confirmation(plan) {
     '评测器、数据文件和其他评测产物留在本机。':'评测器、数据文件和评测产物留在本机。'
   const name=signedPackingGap(plan)?(config.direction==='max'?' · 半径总和':' · BKS 差距（%）'):
     plan.study?' · '+studyScoreLabel(plan.study):''
-  return `<b>基线${name} ${h(plan.baseline.score)}，${config.direction==='min'?'越低越好':'越高越好'}。最多调用 Codex ${h(params.limit)} 次，失败计次。</b>
-    ${baselineReport(plan)}${summary(params,plan)}${plan.candidateWorkers===2?'<p>最多 2 份提案并行，先完成先入库。限时求解依次执行，已发请求均计次。</p>':''}${holdout(plan)}
-    <h2>发送给 Codex</h2><p>${h(config.goal)}</p>
+  const provider=plan.provider==='qoder'?'Qoder':'Codex'
+  return `<b>基线${name} ${h(plan.baseline.score)}，${config.direction==='min'?'越低越好':'越高越好'}。最多调用 ${provider} ${h(params.limit)} 次，失败计次。</b>
+    ${baselineReport(plan)}${summary(params,plan)}${concurrency(plan)}${holdout(plan)}
+    <h2>发送给 ${provider}</h2><p>${h(config.goal)}</p>
     ${definition.constraints || definition.soft?definitionSummary(plan):`<p>${h(config.description)}</p>`}
     ${full?scopePreview(plan):`<p>${scope}</p>${studyFeedback(plan)}${qualityPreview(plan)}${proposalSendPreview(plan)}${selection(plan)}${proposalPreview(plan)}`}
     <p class="warn">${protectedData}请确认源码和反馈不含敏感信息。</p>`

@@ -29,6 +29,8 @@ class _Profile(NamedTuple):
     local_metrics: frozenset[str]
     dependencies: tuple[str, ...]
     unordered_rows: str | None = None
+    # Reviewed, single-threaded tasks that invoke the solver exactly once.
+    independent_solve: bool = False
 
     def result_key(self, evaluation):
         """Exact multiset of numeric rows produced by this reviewed judge."""
@@ -45,6 +47,7 @@ _CIRCLE = _Profile(
     frozenset({"bks", "signedGapPct"}),
     dependencies=tuple(sorted(_NUMERIC)),
     unordered_rows="circles",
+    independent_solve=True,
 )
 _LONG_TASKS = {
     "d824071401ef6f58ca5704b5f687a4adb6860cc15269bbe924925825f37eaf9d": _CIRCLE,

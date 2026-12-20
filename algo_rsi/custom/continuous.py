@@ -26,6 +26,7 @@ class _Population:
     best: str
     current_island: int
     feature_stats: dict
+    branches: dict[str, str] | None
 
 
 def _sampling_weights(
@@ -49,9 +50,32 @@ def _sampling_weights(
     return view, True
 
 
+def _exchange_reference(
+    view: ProgramDatabase, parent: Program, island: int, branches: dict[str, str]
+) -> Program | None:
+    # The first child of P00 identifies a branch, including descendants
+    # sampled via a migrant or an ancestor no longer in the live population.
+    own = branches[parent.id.split(":")[0]]
+    tops = view.get_top_programs(len(view.programs), metric="combined_score")
+    fallback = None
+    for program in tops:
+        if ":" in program.id or program.id == "P00" or program.code == parent.code:
+            continue
+        if branches[program.id] == own:
+            continue
+        if (
+            program.id == view.best_program_id
+            or program.metadata.get("island") != island
+        ):
+            return program
+        if fallback is None:
+            fallback = program
+    return fallback
+
+
 def _sample_in_worker(
     config: DatabaseConfig, state: _Population, island: int, count: int
-) -> tuple[str, list[str], bool]:
+) -> tuple[str, list[str], bool, str | None]:
     # The stock sampler uses process-global randomness. Only this dedicated
     # process is seeded. Reads that update feature statistics stay in the view.
     view = ProgramDatabase(config)
@@ -73,13 +97,25 @@ def _sample_in_worker(
         else:
             view.set_current_island(fallback)
     parent, inspirations = view.sample_from_island(island, count)
+    exchanged = (
+        _exchange_reference(view, parent, island, state.branches)
+        if count and state.branches is not None
+        else None
+    )
+    if exchanged is not None:
+        inspirations.insert(0, exchanged)
     seen = {parent.code}
     ids = []
     for program in inspirations:
         if program.code not in seen:
             seen.add(program.code)
             ids.append(program.id)
-    return parent.id, ids[:count], projected_weights
+    return (
+        parent.id,
+        ids[:count],
+        projected_weights,
+        exchanged.id if exchanged else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -88,6 +124,7 @@ class _Sample:
     parent: Program
     inspirations: tuple[Program, ...]
     projected_weights: bool
+    exchange_reference: str | None
 
 
 class ContinuousSearch(Search):
@@ -106,6 +143,7 @@ class ContinuousSearch(Search):
         request_limit=None,
         workers=1,
         asynchronous=False,
+        exchange=False,
     ):
         super().__init__(
             strategy | {"searchMode": "native"},
@@ -120,6 +158,7 @@ class ContinuousSearch(Search):
         )
         self.workers = workers
         self.asynchronous = asynchronous
+        self._branches: dict[str, str] | None = {"P00": "P00"} if exchange else None
         self.before_sample = None
         self.completed = 0
         self.placements = {}
@@ -131,6 +170,18 @@ class ContinuousSearch(Search):
         self._submitted = 0
         self._pending: dict[int, _Sample] = {}
         self._active_sample: _Sample | None = None
+
+    def add(self, program: Program, iteration=None, target_island=None) -> str | None:
+        added = super().add(program, iteration, target_island)
+        if (
+            self._branches is not None
+            and added is not None
+            and not program.metadata.get("migrant")
+        ):
+            # Keep the original branch after migration or parent eviction.
+            parent = program.parent_id.split(":")[0]
+            self._branches[added] = added if parent == "P00" else self._branches[parent]
+        return added
 
     def island_for(self, attempt):
         if self.asynchronous and attempt in self.placements:
@@ -159,11 +210,12 @@ class ContinuousSearch(Search):
             best=self.best_program_id,
             current_island=self.current_island,
             feature_stats=self.feature_stats,
+            branches=self._branches.copy() if self._branches is not None else None,
         )
         config = replace(
             self.config, random_seed=f"continuous:{self.seed}:{attempt}", db_path=None
         )
-        parent_id, ids, projected_weights = self._sampler.submit(
+        parent_id, ids, projected_weights, exchange_reference = self._sampler.submit(
             _sample_in_worker, config, state, island_id, count
         ).result()
         parent = deepcopy(programs[parent_id])
@@ -173,6 +225,7 @@ class ContinuousSearch(Search):
             parent,
             inspirations,
             projected_weights,
+            exchange_reference,
         )
         self._submitted = attempt
         return parent, list(inspirations)
@@ -212,6 +265,14 @@ class ContinuousSearch(Search):
             if self._active_sample.projected_weights
             else None,
         )
+        if self._branches is not None:
+            parent = self.parent.id.split(":")[0]
+            lineage["selectionEvidence"]["branch"] = (
+                f"P{self.attempt:02d}" if parent == "P00" else self._branches[parent]
+            )
+            lineage["selectionEvidence"]["exchangeReference"] = (
+                self._active_sample.exchange_reference
+            )
         return lineage
 
     def close(self):

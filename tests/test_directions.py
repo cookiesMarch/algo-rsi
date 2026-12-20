@@ -139,3 +139,38 @@ def test_rejects_extra_fields_and_non_text_values():
     for raw in (claim(123), claim() | {"action": "new"}, {"mechanism": "Try this."}):
         with pytest.raises(ValueError):
             directions.validate(raw, {"memories": []})
+
+
+def test_only_prior_development_intervals_reach_anchored_research():
+    first = event(1, "Try a different representation.")
+    first["execution"] = {
+        "modelStart": 10,
+        "modelEnd": 16,
+        "waitStart": 16.1,
+        "slotStart": 17,
+        "solveStart": 17.1,
+        "solveEnd": 19.1,
+        "private": "never visible",
+    }
+    first["research"]["observation"]["performance"] = {
+        "earlyGain": 0.3,
+        "lastImprovement": 0.65,
+        "private": "never visible",
+    }
+    first["mechanismSignals"] = {"structureProfile": {"private": 1}}
+    second = event(2, "Use a smaller history.")
+    second["execution"] = {"modelStart": 11, "modelEnd": 12}
+    record = {"events": [first, second, event(3, "never visible")]}
+    start = {"id": "P03", "parent": "P01"}
+    legacy = directions.context(record, start)
+    assert "hostSeconds" not in json.dumps(legacy)
+    record["exchangePolicy"] = 1
+    sent = directions.context(record, start)
+    observed = [row["observation"] for row in sent["memories"]]
+    assert observed[0]["hostSeconds"] == {"model": 6, "queue": 0.9, "solve": 2}
+    assert observed[0]["performance"]["budgetFractionAfterLastImprovement"] == 0.35
+    assert observed[1]["hostSeconds"] == {"model": 1}
+    assert "private" not in json.dumps(sent) and "never visible" not in json.dumps(sent)
+    assert directions.context(record, start | {"explorationType": "independent"}) == {
+        "memories": []
+    }

@@ -32,7 +32,7 @@ _EXCERPT_LIMIT = 4000
 
 def eligible(record):
     return (
-        record.get("mode") == "codex"
+        record.get("mode") in ("codex", "qoder")
         and record.get("study", {}).get("algorithmMode") == "full"
         and record.get("status") in {"completed", "stopped", "blocked"}
         and bool(record.get("completedAt"))

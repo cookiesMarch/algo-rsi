@@ -226,7 +226,11 @@ def test_numeric_proposal_wire_keeps_reference_metrics_and_layouts_local(
     from algo_rsi.projects import history, workspace
 
     files = scope.directory(PROJECT)
-    monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", str(width))
+    if width == 1:
+        monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "1")
+    else:
+        monkeypatch.delenv("ALGO_RSI_CANDIDATE_WORKERS", raising=False)
+        (tmp_path / "overlap").touch()
     from openevolve.process_parallel import ProcessParallelController
 
     callbacks = []
@@ -249,6 +253,8 @@ text=sys.stdin.read()
 label=json.loads(text.splitlines()[-1])["id"]
 (root/label).write_text(text)
 source=(root/"source").read_text().replace("Random(42)",f"Random({int(label[1:])})")
+if label in {"P01","P02"} and (root/"overlap").exists():
+    source = "import time\ntime.sleep(0.8)\n" + source
 response={"hypothesis":"离线协议测试","changes":{"solver.py#module":source}}
 context=json.loads(text.splitlines()[-1])["researchContext"]
 response["research"]=dict(observation="基线可行" if not context["memories"] else "前轮已评测",mechanism="更换采样",expected="改善得分")
@@ -276,6 +282,8 @@ for e in [{"type":"thread.started","thread_id":"local"},
                 "qualitySearch": True,
                 "searchMode": "adaptive",
                 "iterations": count,
+                # Enough for independent solves, less than two sequential turns.
+                "seconds": 500,
                 "target": 2.635983084919,
             },
             "limit": count,
@@ -295,7 +303,19 @@ for e in [{"type":"thread.started","thread_id":"local"},
     path = app.projects.folder(run["id"])
     record = history.load(path)
     assert record["status"] == "completed" and len(record["events"]) == count
-    assert record["candidateWorkers"] == width
+    assert (
+        record["candidateWorkers"]
+        == plan["solveSlots"]
+        == record["solveSlots"]
+        == width
+    )
+    if width == 2:
+        first, second = (event["execution"] for event in record["events"][:2])
+        overlap = min(first["solveEnd"], second["solveEnd"]) - max(
+            first["solveStart"], second["solveStart"]
+        )
+        assert overlap > 0, (first, second)
+    monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", str(3 - width))
     assert callbacks == [width * environment.TURN_SECONDS]
     assert (
         callbacks[0] > width * 200
@@ -304,11 +324,15 @@ for e in [{"type":"thread.started","thread_id":"local"},
     assert plan["promptPreview"] == (tmp_path / "P01").read_text()
     results = {"P00": record["baseline"]}
     seen_refs = set()
+    costs_seen = set()
+    assert record["exchangePolicy"] == 1
     for event in record["events"]:
         label = event["id"]
         assert event["selectionEvidence"]["policy"] == "openevolve-0.4.1-continuous"
         text = (tmp_path / label).read_text()
-        assert history.select(path, record, label)["receipt"]["prompt"] == text
+        receipt = history.select(path, record, label)["receipt"]
+        assert receipt["prompt"] == text
+        assert receipt["execution"] == event["execution"]
         for marker in (
             "2.63598",
             "packomania",
@@ -335,6 +359,21 @@ for e in [{"type":"thread.started","thread_id":"local"},
                 request["parentScore"]
                 == results[event["parent"]]["metrics"]["radiusSum"]
             )
+        for row in request["researchContext"]["memories"]:
+            actual = next(e for e in record["events"] if e["id"] == row["id"])
+            assert actual["commitOrder"] <= event["dispatchedAfter"]
+            host = actual["execution"]
+            observation = row["observation"]
+            assert observation["hostSeconds"] == {
+                "model": round(host["modelEnd"] - host["modelStart"], 4),
+                "queue": round(host["slotStart"] - host["waitStart"], 4),
+                "solve": round(host["solveEnd"] - host["solveStart"], 4),
+            }
+            assert (
+                observation["astFrequencyBuckets"]
+                == actual["mechanismSignals"]["structureProfile"]
+            )
+            costs_seen.add(row["id"])
         for ref in policy.get("references", []):
             seen_refs.add(ref["id"])
             assert ref["score"] == results[ref["id"]]["metrics"]["radiusSum"]
@@ -342,7 +381,7 @@ for e in [{"type":"thread.started","thread_id":"local"},
             assert str(old["metrics"]["signedGapPct"]) not in text
             assert str(old["artifacts"]["circles"][0][0]) not in text
         results[label] = event["evaluation"]
-    assert seen_refs
+    assert seen_refs and costs_seen
     assert record["researchPolicy"] == 1
     first = record["events"][0]
     assert first["research"]["claim"]["mechanism"] == "更换采样"
@@ -362,6 +401,15 @@ for e in [{"type":"thread.started","thread_id":"local"},
         "verified": True,
         "missingInvalidOutputs": [],
     }
+    if width == 2:
+        history.store(path, record | {"solveSlots": 1})
+        with pytest.raises(Problem, match="复算未通过"):
+            app.write("/api/projects/verify", run | {"scope": "savedOutputs"})
+    first["execution"]["solveStart"] += 1
+    history.store(path, record)
+    with pytest.raises(Problem, match="复算未通过"):
+        app.write("/api/projects/verify", run | {"scope": "savedOutputs"})
+    first["execution"] = history.select(path, record, "P01")["receipt"]["execution"]
     first["research"]["claim"]["mechanism"] = "篡改"
     history.store(path, record)
     with pytest.raises(Problem, match="复算未通过"):
@@ -479,3 +527,35 @@ for package in ("scipy", "pyscipopt", "optim"):
             files, cfg, files | {"solver.py": probe + files["solver.py"]}, site=site
         )
         assert result["valid"] and result["score"] == 1.5766655250450543
+
+
+def test_solver_slots_require_registration_and_do_not_rewrite_old_plans(monkeypatch):
+    from algo_rsi.experiment.records import digest
+
+    monkeypatch.delenv("ALGO_RSI_CANDIDATE_WORKERS", raising=False)
+    files = scope.directory(PROJECT)
+    strategy = PRESETS["quick"] | {"qualitySearch": True, "searchMode": "native"}
+    env = {"protocol": "uv-numeric-v1", "dependencies": APPROVED, "threads": 1}
+    cfg = intake.inspect(files)["config"] | {"environment": env}
+    baseline = {
+        "valid": True,
+        "score": 1,
+        "metrics": {},
+        "feedback": "",
+        "artifacts": {},
+    }
+    monkeypatch.setattr(task, "score", lambda *args: baseline)
+    standard = search.prepare(files, cfg, strategy, 2)
+    assert standard["candidateWorkers"] == 1 and "solveSlots" not in standard
+    trusted = cfg | {"environment": env | {"solverSeconds": 200}}
+    assert search.prepare(files, trusted, strategy, 1)["solveSlots"] == 1
+    with pytest.raises(ValueError, match="登记任务"):
+        search.prepare(
+            files | {"dev.json": files["dev.json"] + " "}, trusted, strategy, 2
+        )
+    active = search.prepare(files, trusted, strategy, 2)
+    assert active.pop("solveSlots") == 2
+    legacy = {k: v for k, v in active.items() if k not in {"preview", "token"}}
+    replay = search.prepare(files, trusted, strategy, 2, replay_record=legacy)
+    assert "solveSlots" not in replay
+    assert replay["candidateWorkers"] == 2 and replay["token"] == digest(legacy)

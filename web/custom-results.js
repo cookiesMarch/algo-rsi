@@ -214,7 +214,7 @@ export function report(record, pick) {
       <strong>${number(score(row))}</strong><small>${h(movement)}</small>
       ${row.source ? button('version','下载 '+row.id,false,'secondary') : ''}
       <span class="badge ${row.verdict==='promoted'?'ok':''}">${result(row)}</span></div>
-    <p>${h(row.reason || (parent ? '正在等待 Codex 返回提案并在本地评测。' : '本地实测的初始版本。'))}</p>
+    <p>${h(row.reason || (parent ? '正在等待模型返回提案并在本地评测。' : '本地实测的初始版本。'))}</p>
     ${candidateCheck(record,row)}
     ${row.receipt?.response?.hypothesis ? `<p>模型假设　${h(row.receipt.response.hypothesis)}</p>` : ''}
     ${row.evaluation ? breakdown(baseline,parent && row.evaluation) : ''}
@@ -239,7 +239,7 @@ export function timeline(record, pick, verified, verifying) {
     ${live ? record.frozen ? '' : button('stop',record.stopRequested ? '已请求停止' : '停止实验',record.stopRequested,'link')
       : record.status==='interrupted' ? '' : button('verify',verifying ? '复算中…' : verified ? '复算一致' : '离线复算',verified || !!verifying,'link')}</div>
     <div class="ledger">
-      <div class="line"><h2>${live ? 'Codex · OpenEvolve' : versions.length===1 ? '仅基线 · 未发起提案' : '真实 Codex · 历史回放'}</h2><small>调用 ${versions.length-1} / ${h(record.inputs.limit)} 次</small></div>
+      <div class="line"><h2>${live ? (record.mode==='qoder'?'Qoder':'Codex')+' · OpenEvolve' : versions.length===1 ? '仅基线 · 未发起提案' : '真实 '+(record.mode==='qoder'?'Qoder':'Codex')+' · 历史回放'}</h2><small>调用 ${versions.length-1} / ${h(record.inputs.limit)} 次</small></div>
       ${searchProgress(record,versions)}
       <p>${h(live ? progress : record.reason)}</p>
       ${observations(record,versions)}

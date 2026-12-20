@@ -2,12 +2,13 @@
 
 import re
 from collections.abc import Callable
-from typing import Protocol, TypedDict
+from typing import NotRequired, Protocol, TypedDict
 
 from .codex import CodexAgent, normalize_usage
 
 
 class Receipt(TypedDict):
+    provider: NotRequired[str]
     prompt: str
     prompt_sha256: str
     requested_model: str | None
@@ -40,8 +41,20 @@ def check_model_text(values):
         raise ValueError("请从发送给模型的内容中移除可能的凭据或本机路径")
 
 
-def matches_model(receipt: dict, expected: str, *, strict: bool = False) -> bool:
+def matches_model(
+    receipt: dict, expected: str, *, strict: bool = False, provider: str = "codex"
+) -> bool:
     """Preserve a rejected model mismatch as evidence, never as a candidate."""
+    if (
+        provider not in ("codex", "qoder")
+        or receipt.get("provider", "codex") != provider
+    ):
+        return False
+    pattern = r"gpt-[a-z0-9.-]{1,40}"
+    if provider == "qoder":
+        from .qoder import MODEL_PATTERN
+
+        pattern = MODEL_PATTERN
     if strict:
         # New journals keep explicit nulls when Codex did not report these fields.
         try:
@@ -66,7 +79,7 @@ def matches_model(receipt: dict, expected: str, *, strict: bool = False) -> bool
         and isinstance(info.get("event"), str)
         and info["event"].endswith("/model_mismatch")
         and isinstance(actual, str)
-        and re.fullmatch(r"gpt-[a-z0-9.-]{1,40}", actual)
+        and re.fullmatch(pattern, actual)
         and receipt.get("response") is None
         and receipt.get("response_text") is None
     )

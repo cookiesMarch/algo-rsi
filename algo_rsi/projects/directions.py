@@ -5,6 +5,7 @@ import re
 from algo_rsi.agent.provider import check_model_text
 
 from .exploration_memory import _VERSION, _number, _prefix
+from .search_signals import structure_profile
 
 _FIELDS = ("observation", "mechanism", "expected")
 _VERDICTS = {"promoted", "tie", "rejected", "invalid_candidate"}
@@ -139,6 +140,21 @@ def _memory(event: dict) -> dict | None:
     }
 
 
+def _development_cost(event: dict) -> dict:
+    """Project host intervals, not solver claims, absolute timestamps or slot limits."""
+    trace = event.get("execution") or {}
+    costs = {}
+    for name, left, right in (
+        ("model", "modelStart", "modelEnd"),
+        ("queue", "waitStart", "slotStart"),
+        ("solve", "solveStart", "solveEnd"),
+    ):
+        a, b = trace.get(left), trace.get(right)
+        if _number(a) and _number(b) and 0 <= a <= b:
+            costs[name] = round(b - a, 4)
+    return costs
+
+
 def context(record: dict, start: dict) -> dict:
     """Recall compact claims around the programs OpenEvolve sampled for this turn."""
     if start.get("explorationType") == "independent":
@@ -146,6 +162,17 @@ def context(record: dict, start: dict) -> dict:
     by_id = {}
     for event in _prefix(record, int(start["id"][1:])):
         if memory := _memory(event):
+            if record.get("exchangePolicy") == 1:
+                measured = memory["observation"]
+                if costs := _development_cost(event):
+                    measured["hostSeconds"] = costs
+                if profile := structure_profile(event.get("mechanismSignals") or {}):
+                    measured["astFrequencyBuckets"] = profile
+                performance = measured.get("performance", {})
+                if "lastImprovement" in performance:
+                    performance["budgetFractionAfterLastImprovement"] = round(
+                        1 - performance["lastImprovement"], 6
+                    )
             by_id[event["id"]] = memory
     recent = list(reversed(by_id.values()))
     successes = [

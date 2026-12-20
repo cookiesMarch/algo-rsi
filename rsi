@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+root=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent)' "$0")
+cd "$root"
+exec uv run --frozen python -m algo_rsi.model_cli "$@"

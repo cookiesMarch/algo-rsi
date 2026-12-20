@@ -42,12 +42,20 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 #files .drop { min-height:47px; padding:10px 14px; border-color:#bec4db; background:#fafbfe; border-radius:8px }
 #files .drop:hover { border-color:var(--accent); background:#f7f5ff }
 #files .ready { border-color:#cbdad5; background:#f9fcfb }
+#definition-fields :is(h2,p) { margin:0 0 10px; line-height:1.6; white-space:pre-wrap }
+#definition-fields h2 { font-size:18px }
+#locked-goal { color:var(--ink); font-size:15px; font-weight:560 }
+#locked-description,#locked-sources,#dataset-summary { font-size:13px; line-height:1.65; color:var(--muted) }
+#locked-sources { margin-bottom:10px }
+#definition-rules #business-guards p { margin:0; font-size:14px; line-height:1.65 }
+#business-guards ul { margin:0 0 8px; padding-left:18px; line-height:1.7 }
+#definition-rules #source-options summary,#business-guards summary { padding-block:5px }
+#scope-options { border:0 }
+#scope-options summary { width:fit-content; padding:0 0 6px }
+#selection > span { font-size:13px; color:var(--ink); overflow-wrap:anywhere }
 #strategy { grid-column:1/-1; border-top:1px solid var(--line); padding-top:20px }
 .strategy-head, .strategy-row, #launch, .progress { display:flex; align-items:center; gap:18px }
 .strategy-head h2 { font-size:16px; margin:0 }
-.presets { display:flex; background:var(--tint); padding:3px; border-radius:8px; gap:1px }
-.presets button { padding:4px 15px; font-size:13px; color:var(--muted) }
-.presets button[aria-pressed=true] { color:var(--accent); background:white; box-shadow:0 1px 4px #24215121; font-weight:630 }
 .strategy-row { margin:16px 0; align-items:end; display:grid; grid-template-columns:1fr 1fr 2fr }
 .strategy-row small { align-self:end; padding-bottom:9px }
 #advanced,#advanced[open] { border:0; padding:0; margin:0 }
@@ -136,8 +144,6 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
   #page #goal { height:74px }
   .page-title { margin:0 3px 14px }
   .page-title h1 { font-size:22px }
-  .strategy-head { flex-direction:column; align-items:stretch; gap:10px }
-  .presets button { flex:1; padding:5px 4px }
   .strategy-grid,.strategy-row { grid-template-columns:1fr 1fr; gap:10px }
   .strategy-row small { grid-column:1/-1; padding:0 }
   #launch { gap:8px; padding:14px 18px; flex-wrap:wrap }
@@ -306,15 +312,10 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 /* Shared budget fields for both experiment inputs. */
 #budget-fields { grid-template-columns:repeat(auto-fit,minmax(152px,1fr)); margin-bottom:8px }
 #budget-fields .budget-unit { margin-left:5px; font-size:12px; color:var(--muted); font-weight:400 }
+#budget-fields .budget-unit:has(+ input[min="1"]) { display:none }
 #budget-fields input:disabled { color:var(--muted); background:var(--paper) }
 #attempt-hint { font-size:13px; color:var(--muted); margin-bottom:12px; line-height:1.6 }
 #attempt-hint.budget-limited, .search-info .budget-limited { color:#90500d }
-.quality-settings { margin:0 0 14px; padding:10px 14px; background:var(--wash); border-radius:8px }
-.quality-settings label { display:flex; align-items:center; gap:7px; width:fit-content }
-.quality-settings small { display:block; margin-top:3px }
-.migration-advice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px }
-.migration-advice:has(button:not([hidden])) { margin-top:8px }
-.migration-advice button { font-size:13px; padding:4px 10px }
 .search-info .budget-count { color:var(--ink) }
 .search-info p { overflow-wrap:anywhere; line-height:1.65 }
 @media(max-width:760px) {

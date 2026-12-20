@@ -28,9 +28,8 @@ def render(script):
     )
 
 
-def test_preset_keeps_time_target_and_authorization():
+def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
     render(r"""
-        // Only the input values and the preset toggle are needed, not layout.
         const nodes={}
         global.document={querySelector:key=>nodes[key]}
         const events={}
@@ -46,11 +45,10 @@ def test_preset_keeps_time_target_and_authorization():
         configure(search)
         const [basic,advanced]=root.innerHTML.split('id="advanced"')
         for (const id of ['seconds','limit']) assert.ok(basic.includes('id="'+id+'"'))
-        assert.match(advanced,/data-preset="standard">常规探索/)
-        assert.match(advanced,/data-preset="research">长期研究/)
+        assert.doesNotMatch(root.innerHTML,/data-preset|搜索强度|搜索方式/)
         assert.ok(advanced.includes('id="iterations"'))
-        assert.ok(advanced.includes('id="target"'))
-        assert.doesNotMatch(basic,/data-preset|id="target"/)
+        assert.ok(basic.includes('id="target"'))
+        assert.doesNotMatch(advanced,/data-preset|id="target"/)
         assert.doesNotMatch(basic,/solverSeconds|id="iterations"/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/单次求解/)
         nodes['#seconds'].value=360
@@ -58,30 +56,36 @@ def test_preset_keeps_time_target_and_authorization():
         nodes['#solve-settings']={}
         nodes['#solverSeconds']={}
         configureSolve(null,1)
-        events.click({target:{closest:()=>({dataset:{preset:'standard'}})}})
         assert.equal(nodes['#limit'].value,2)
         assert.equal(nodes['#solverSeconds'].value,1)
-        assert.deepEqual(strategyInput(),{...search.presets.standard,iterations:2,patience:1,
-          islands:2,migrationRate:0,seconds:360,target:0})
+        assert.deepEqual(strategyInput(),{...search.presets.quick,iterations:2,patience:0,migrationInterval:2,
+          islands:1,population:3,archive:1,migrationRate:0,seconds:360,target:0})
         assert.match(nodes['#attempt-hint'].textContent,/最多 2 轮.*失败也计次/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/50 轮/)
         nodes['#limit'].value=10
         nodes['#target'].value=''
         events.input({target:nodes['#limit']})
         configureSolve(null,3)
-        assert.deepEqual(strategyInput(),{...search.presets.standard,iterations:10,patience:6,
-          islands:3,migrationInterval:3,seconds:360,target:null})
-        assert.match(nodes['#attempt-hint'].textContent,/最多 10 轮.*连续 6 轮/)
+        assert.deepEqual(strategyInput(),{...search.presets.standard,iterations:10,patience:0,
+          islands:2,population:11,archive:3,migrationInterval:2,seconds:360,target:null})
+        assert.match(nodes['#attempt-hint'].textContent,/最多 10 轮/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/单次求解/)
-        assert.match(nodes['#preview'].textContent,/3 岛.*最早第 7 次尝试可触发迁移/)
-        nodes['#patience'].value=0
+        assert.match(nodes['#preview'].textContent,/2 岛.*最早第 3 次尝试可触发迁移/)
+        for (const limit of [11,51,201,search.maxCalls]) {
+          nodes['#limit'].value=limit
+          events.input({target:nodes['#limit']})
+          assert.equal(strategyInput().iterations,limit)
+          assert.equal(strategyInput().patience,0)
+          assert.equal(strategyInput().population,limit+1)
+        }
+        nodes['#patience'].value=1
         events.input({target:nodes['#patience']})
         nodes['#iterations'].value=4
         events.input({target:nodes['#iterations']})
         nodes['#limit'].value=2
         events.input({target:nodes['#limit']})
         assert.equal(strategyInput().iterations,4)
-        assert.equal(strategyInput().patience,0)
+        assert.equal(strategyInput().patience,1)
         assert.match(nodes['#attempt-hint'].textContent,/目标 4 轮.*最多 2 轮/)
         configureSolve(5)
         assert.equal(nodes['#solverSeconds'].value,5)
@@ -139,6 +143,7 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         global.document={querySelector:key=>nodes[key]}
         const events={}
         nodes['#strategy']={
+          dataset:{qualitySearch:''},
           addEventListener:(type,listener)=>events[type]=listener,
           dispatchEvent:ev=>events[ev.type](ev),
           querySelectorAll:()=>[]
@@ -151,11 +156,12 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         nodes['#limit'].value=2
         configure(search)
         events['strategy:project']({detail:{settings:{objective:'totalDistance',limit:2000,maxCalls:2000,
-          maxIterations:600,strategy:{...search.presets.standard,iterations:600,seconds:3600,patience:0}}}})
+          maxIterations:600,strategy:{...search.presets.standard,iterations:80,seconds:3600,patience:12}}}})
         assert.equal(nodes['#limit'].max,2000)
         assert.equal(nodes['#limit'].value,2000)
         assert.equal(nodes['#iterations'].max,600)
         assert.equal(strategyInput().iterations,600)
+        assert.equal(strategyInput().patience,0)
         assert.equal(strategyInput().seconds,3600)
         assert.equal(label.firstChild.textContent,'目标配送总距离')
         assert.match(nodes['#attempt-hint'].textContent,/最多 600 轮.*失败也计次.*搜索时限/)
@@ -167,45 +173,8 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
     """)
 
 
-def test_repository_best_followup_is_explicit_and_visible_before_start():
+def test_historical_followup_is_still_visible():
     render(r"""
-        const nodes={}
-        global.document={querySelector:key=>nodes[key]}
-        const events={}
-        const root=nodes['#strategy']={
-          dataset:{followNewBest:''},
-          addEventListener:(type,listener)=>events[type]=listener,
-          dispatchEvent:ev=>events[ev.type](ev),
-          querySelectorAll:()=>[]
-        }
-        for (const id of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions','preview']) {
-          nodes['#'+id]={id,value:'',get valueAsNumber(){return Number(this.value)},
-            classList:{toggle(){}}}
-        }
-        const toggle=nodes['#followNewBest']={checked:false}
-        nodes['#limit'].value=4
-        configure(search)
-        const [basic,advanced]=root.innerHTML.split('id="advanced"')
-        assert.doesNotMatch(basic,/followNewBest/)
-        assert.match(advanced,/type="checkbox" id="followNewBest"/)
-        assert.equal(Object.hasOwn(strategyInput(),'followNewBest'),false)
-        toggle.checked=true
-        assert.equal(strategyInput().followNewBest,true)
-        assert.match(summary({strategy:strategyInput(),limit:4}),/刷新最佳后优先跟进/)
-        events['strategy:project']({detail:{editing:true}})
-        assert.equal(toggle.checked,true)
-        events['strategy:project']({detail:{}})
-        assert.equal(toggle.checked,false)
-        const native={objective:'totalDistance',limit:10,maxCalls:20,maxIterations:20,
-          strategy:{...search.presets.standard,iterations:10,seconds:120,patience:0}}
-        events['strategy:project']({detail:{settings:native}})
-        assert.equal(nodes['#limit'].value,10)
-        toggle.checked=true
-        nodes['#limit'].value=9
-        events['strategy:project']({detail:{settings:structuredClone(native),editing:true}})
-        assert.equal(toggle.checked,true)
-        assert.equal(nodes['#limit'].value,9)
-        events['strategy:project']({detail:{editing:true}})
-        assert.equal(toggle.checked,false)
-        assert.equal(nodes['#limit'].value,2)
+        const strategy={...search.presets.quick,followNewBest:true}
+        assert.match(summary({strategy,limit:4}),/刷新最佳后优先跟进/)
     """)

@@ -1,0 +1,21 @@
+{
+  "limit": 40,
+  "strategy": {
+    "iterations": 40,
+    "patience": 0,
+    "target": null,
+    "seconds": 1200,
+    "islands": 5,
+    "population": 41,
+    "archive": 10,
+    "bins": 10,
+    "exploration": 35,
+    "exploitation": 55,
+    "weighted": 10,
+    "migrationInterval": 4,
+    "migrationRate": 10,
+    "seed": 42,
+    "qualitySearch": true,
+    "searchMode": "adaptive"
+  }
+}

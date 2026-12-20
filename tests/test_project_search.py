@@ -738,7 +738,18 @@ def test_legacy_adaptive_plan_and_unknown_policy(app):
     assert "Try a different" in prompt
     current = search.prepare(TASK, config, strategy, 4)
     assert "Try a different" not in sample(current)[0]
-    for bad in (old | {"researchPolicy": 1}, current | {"researchPolicy": True}):
+    assert current["exchangePolicy"] == 1
+    previous = {k: v for k, v in current.items() if k != "exchangePolicy"}
+    restored = search.prepare(TASK, config, strategy, 4, replay_record=previous)
+    assert restored["token"] != current["token"]
+    assert restored == previous | {"token": restored["token"]}
+    assert search.prepare(TASK, config, strategy, 4, replay_record=restored) == restored
+    for bad in (
+        old | {"researchPolicy": 1},
+        current | {"researchPolicy": True},
+        current | {"exchangePolicy": True},
+        old | {"exchangePolicy": 1},
+    ):
         with pytest.raises(ValueError):
             search.prepare(TASK, config, strategy, 4, replay_record=bad)
     for bad in (legacy | {"version": 6}, legacy | {"referenceLimit": 20}):

@@ -46,3 +46,23 @@ def call_cap(files, config, study):
     if study is gh_c and gh_c.original(files, config):
         return gh_c.MAX_CALLS
     return MAX_SEARCH_CALLS
+
+
+def guard_definitions(study):
+    """Mirror the indexed per-case metrics emitted by the registered batch judge."""
+    if not any(
+        study is known for known in (gh_e, gh_distance.B, gh_distance.C, gh_b, gh_c)
+    ):
+        return {}
+    count = study.SPEC["stages"][-1]
+    return {
+        f"vehicles{i}": {
+            "label": "车次",
+            "group": "vehicles",
+            "scope": "instance",
+            "index": i,
+            "count": count,
+            "source": "登记评测器 · 逐例车辆数",
+        }
+        for i in range(1, count + 1)
+    }

@@ -160,7 +160,7 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         globalThis.location={search:'',pathname:'/projects'}
         globalThis.fetch=()=>new Promise(()=>{})
         globalThis.setInterval=()=>0
-        const {focusReviewField,initialTargets}=await import('./web/projects.js')
+        const {focusReviewField,initialTargets,readGuards,datasetSummary}=await import('./web/projects.js')
 
         focusReviewField('dependencies')
         assert.equal(nodes.get('#dependencies').tabIndex,-1)
@@ -172,6 +172,29 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         focusReviewField('dependencies')
         assert.deepEqual(trace.map(entry=>entry[1]),['approve-deps','approve-deps'])
 
+        trace.length=0
+        focusReviewField('scope')
+        assert.equal(nodes.get('#scope-options').open,true)
+        assert.equal(trace[1][0],'focus')
+        const guards={qty:'min',active:'max'}, searchGuards={qty:'min'}
+        const config={...inspected.config,test:'withheld.json',guards,searchGuards}
+        const locked={config,nativeSearch:{developmentCount:9},
+          get files(){throw Error('The summary must not read any data file')}}
+        assert.match(datasetSummary(locked,config),/dev.json · 9 个实例.*withheld.json/)
+        assert.doesNotMatch(datasetSummary({config},config),/个实例/)
+        assert.doesNotMatch(datasetSummary(locked,{...config,development:'other.json'}),/个实例/)
+        assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
+        const row=(input,search,test)=>({querySelector:key=>({
+          value:{input,'[data-guard-stage=search]':search,'[data-guard-stage=test]':test}[key]})})
+        const rows=[row('qty','min','max')]
+        nodes.set('#guards',{children:rows})
+        const edited=readGuards(inspected,true)
+        assert.equal(edited.searchGuards.qty,'min')
+        assert.equal(edited.guards.qty,'max')
+        rows.push(row('qty','','min'))
+        assert.throws(()=>readGuards(inspected,true),/重复/)
+        assert.equal(nodes.get('#guard-settings').open,true)
+        assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
         assert.deepEqual(initialTargets(inspected),[])
         assert.deepEqual(initialTargets({...inspected,config:{...inspected.config,evaluator:''}}),[])
         assert.deepEqual(initialTargets(inspected,true),inspected.config.targets)

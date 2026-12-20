@@ -54,13 +54,13 @@ export function catalogPage(hash) {
 
 export function historyList(uploads, registered, statuses) {
   const rows = uploads.records.map(row=>({
-    title:row.goal, id:row.id, date:row.createdAt, source:row.baselineOnly?'仅基线':'Codex',
+    title:row.goal, id:row.id, date:row.createdAt, source:row.baselineOnly?'仅基线':row.mode==='qoder'?'Qoder':'Codex',
     state:row.id===uploads.active?'运行中':statuses[row.status] ?? row.status,
     link:'#run/'+encodeURIComponent(row.id)
   }))
   for (const run of uploads.projectRecords ?? []) {
     rows.push({
-      ...projectRecord(run), id:run.id, date:run.createdAt,
+      ...projectRecord(run), rank:run.featuredRank, id:run.id, date:run.createdAt,
       state:statuses[run.status] ?? run.status,
       link:runLink(run.id)
     })
@@ -76,7 +76,7 @@ export function historyList(uploads, registered, statuses) {
       link:'/examples?record='+encodeURIComponent(key)
     })
   }
-  rows.sort((a,b)=>Number(Boolean(b.feature))-Number(Boolean(a.feature)) ||
+  rows.sort((a,b)=>(a.rank??Infinity)-(b.rank??Infinity) || Number(Boolean(b.feature))-Number(Boolean(a.feature)) ||
     (Date.parse(b.date)||0)-(Date.parse(a.date)||0))
   const show=row=>`<a class="record-row${row.feature?' gallery-feature':''}" href="${h(row.link)}">
     <span><b>${h(row.title)}</b><small>${h(row.source)}${row.result?' · '+h(row.result):' · '+h(row.id.slice(0,8))}</small></span>
@@ -193,7 +193,7 @@ export function frozenDefinition(record) {
     ['独立测试集 SHA-256',record.testSha256??record.testHash],['依赖文件 SHA-256',env?.wheelFilesSha256]]
   return `<div class="frozen-definition">
     <div class="page-title"><div><h1>实验定义</h1>${title?h(title)+' · ':''}冻结记录</div>
-      ${upload?'':'<button type="button" class="secondary" data-frozen-reuse>基于此配置新建实验</button>'}</div>
+      ${upload||record.showcase?'':'<button type="button" class="secondary" data-frozen-reuse>基于此配置新建实验</button>'}</div>
     <h2>目标与约束</h2>
     ${frozenFacts([
       ['优化目标',cfg.goal,true],
@@ -224,14 +224,16 @@ export function frozenDefinition(record) {
     <h2>进化策略</h2>${frozenSearch(record,s)}
     <h2>模型与运行环境</h2>
     ${frozenFacts([
-      ['请求模型策略',policy||record.model,true],['模型采样种子',record.modelPolicy?.seed],
+      ['模型供应商',record.mode==='qoder'?'Qoder':record.mode==='codex'?'Codex':null],['请求模型策略',policy||record.model,true],['模型采样种子',record.modelPolicy?.seed],
       ['求解种子',study?.seed??benchmark?.seed],['Python',env?.python??record.preflight?.python],
-      study && ['并行求解数',study.workers],study && ['各阶段累计实例数',study.stages?.join(' → ')],
+      record.candidateWorkers && ['提案并发上限',record.candidateWorkers],
+      record.solveSlots && ['同时求解的候选上限',record.solveSlots],
+      study && ['批内并行实例数',study.workers],study && ['各阶段累计实例数',study.stages?.join(' → ')],
       env && ['环境协议',env.protocol],env?.threads && ['数值库线程数',env.threads],
       ['依赖声明',cfg.dependencies?.join('、')],['冻结依赖',env?.dependencies?.join('、')||benchmark?.dependency]
     ])}
     ${hashes.some(([,value])=>value)?`<details><summary>核对内容摘要</summary>${frozenFacts(hashes.filter(([,v])=>v))}</details>`:''}
-    ${upload?'':'<div data-frozen-source></div>'}</div>`
+    ${upload||record.showcase?'':'<div data-frozen-source></div>'}</div>`
 }
 
 export function frozenBaseline(record) {

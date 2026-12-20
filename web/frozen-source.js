@@ -50,7 +50,7 @@ export function reuseNotice(meta) {
   const {legacy,review,limit}=meta.reuse??{}
   return `<div id="reuse-note" role="status">
     ${meta.reused?`<p>基于 P00 的独立草稿。原实验上限为 ${h(limit)} 次，请重新填写调用上限、核对可改范围并确认授权。原始输入和评测器留在本机。</p>`:''}
-    ${meta.designerLocal?'<p>为保护参考值，实验设计师仅在本机分析。</p>':''}
+    ${meta.designerLocal?'<p>为保护评测规则，实验设计师仅在本机分析。</p>':''}
     ${legacy||meta.localOnly?'<p class="warn">旧版评分包含已知参考值，仅允许本地预检。请检查并移除问题与目标里的参考值提示。</p><a href="/projects?source=circle">切换到新版盲搜示例</a>':
       review?'<p class="warn">请仔细核对发送预览。如需盲搜，请先移除问题和目标中的参考值及来源。</p>':''}
     </div>`

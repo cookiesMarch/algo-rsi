@@ -11,6 +11,7 @@ import subprocess
 from contextlib import contextmanager
 from stat import S_ISREG
 
+from algo_rsi.agent import settings
 from algo_rsi.agent.provider import check_model_text, codex, matches_model
 from algo_rsi.experiment.records import digest, encode, now, save
 
@@ -30,7 +31,7 @@ _EVIDENCE_ERRORS = (
 
 def supports(record):
     return (
-        record.get("mode") == "codex"
+        record.get("mode") in ("codex", "qoder")
         and record.get("status") in _TERMINAL
         and bool(record.get("completedAt"))
         and (record.get("study") or {}).get("algorithmMode") == "full"
@@ -65,8 +66,10 @@ class Overview:
         self.problem = problem
         self._key = secrets.token_bytes(32)
 
-    def _token(self, record, prompt):
-        request = encode([record["id"], digest(record), MODEL, prompt])
+    def _token(self, record, prompt, selected):
+        request = encode(
+            [record["id"], digest(record), selected.provider, selected.model, prompt]
+        )
         return hmac.digest(self._key, request, "sha256").hex()
 
     def _read(self, key):
@@ -127,7 +130,9 @@ class Overview:
             "report": report,
             "canGenerate": public and status == "local",
         } | (
-            {"datasetRelation": "同族实例共用客户坐标和需求，复评考察同规模时间窗变化。"}
+            {
+                "datasetRelation": "同族实例共用客户坐标和需求，复评考察同规模时间窗变化。"
+            }
             if public
             else {}
         )
@@ -164,16 +169,22 @@ class Overview:
         facts = technical.build(folder, record)
         prompt = technical.prompt(facts)
         check_model_text([prompt])
-        token = self._token(record, prompt)
+        selected = settings.current()
+        token = self._token(record, prompt, selected)
         if preview:
             if self._state(key):
                 raise self.problem(409, "本实验的技术总结已发起")
-            return {"prompt": prompt, "token": token, "model": MODEL}
+            return {
+                "prompt": prompt,
+                "token": token,
+                "model": selected.model,
+                "provider": selected.provider,
+            }
         if not hmac.compare_digest(token, body["token"]):
             raise self.problem(409, "发送内容已变化，请重新预览确认")
-        return self._generate(key, prompt, facts, record)
+        return self._generate(key, prompt, facts, record, selected)
 
-    def _generate(self, key, prompt, facts, record):
+    def _generate(self, key, prompt, facts, record, selected):
         try:
             self.root.mkdir(mode=0o700, exist_ok=True)
             if self.root.is_symlink():
@@ -197,7 +208,8 @@ class Overview:
                     "recordDigest": digest(record),
                     "prompt": prompt,
                     "promptSha256": hashlib.sha256(prompt.encode()).hexdigest(),
-                    "requestedModel": MODEL,
+                    "requestedModel": selected.model,
+                    "provider": selected.provider,
                 }
                 save(path, reservation)
                 state = self._request(reservation, facts)
@@ -213,16 +225,21 @@ class Overview:
         prompt = reservation["prompt"]
         state = reservation | {"status": "failed"}
         try:
-            receipt = codex(MODEL).request(
-                prompt, lambda text: technical.decode(text, facts)
-            )
+            receipt = settings.client(
+                reservation["provider"], reservation["requestedModel"], codex=codex
+            ).request(prompt, lambda text: technical.decode(text, facts))
             state["receipt"] = {
                 key: receipt.get(key)
                 for key in ("status", "model", "usage", "elapsed_ms", "prompt_sha256")
             }
             if (
                 receipt.get("status") == "ok"
-                and matches_model(receipt, MODEL, strict=True)
+                and matches_model(
+                    receipt,
+                    reservation["requestedModel"],
+                    strict=True,
+                    provider=reservation["provider"],
+                )
                 and receipt.get("prompt") == prompt
                 and receipt.get("prompt_sha256") == reservation["promptSha256"]
                 and isinstance(receipt.get("response"), dict)

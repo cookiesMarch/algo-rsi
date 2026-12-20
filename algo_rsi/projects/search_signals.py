@@ -3,6 +3,7 @@
 import ast
 import builtins
 import re
+from collections import Counter
 from hashlib import sha256
 from math import isfinite, ulp
 from textwrap import dedent
@@ -38,15 +39,37 @@ _CONTROL = (
 )
 
 
+# Fixed syntactic categories. There is no attempt to infer what a call does
+# or whether a container or attribute actually stores search history.
+_PROFILE_NODES = {
+    "sequence": (ast.List, ast.Tuple, ast.ListComp, ast.GeneratorExp),
+    "mappingOrSet": (ast.Dict, ast.Set, ast.DictComp, ast.SetComp),
+    "access": (ast.Subscript, ast.Attribute),
+    "loop": (ast.For, ast.AsyncFor, ast.While, ast.comprehension),
+    "decision": (ast.If, ast.IfExp, ast.Match, ast.Try, ast.TryStar),
+    "definition": (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
+    "call": (ast.Call,),
+    "update": (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr),
+}
+
+
+def _profile_bucket(count, size):
+    if count == 0:
+        return 0
+    return 1 + sum(100 * count > boundary * size for boundary in (5, 15, 35))
+
+
 def _numeric(value):
     return (type(value) is int and abs(value) <= 2**53 - 1) or (
         type(value) is float and isfinite(value)
     )
 
 
-def _structure(sources):
+def _structure(sources, *, coarse=False):
     families = {name: sha256() for name in ("representation", "control", "mechanism")}
     parsed = False
+    counts = Counter()
+    size = 0
     for _, source in sorted(sources.items()):
         try:
             tree = ast.parse(dedent(source))
@@ -68,6 +91,13 @@ def _structure(sources):
             digest.update(b"region\n")
         parsed |= bool(tree.body)
         for node in ast.walk(tree):
+            if coarse:
+                size += isinstance(node, (ast.stmt, ast.expr))
+                counts.update(
+                    name
+                    for name, types in _PROFILE_NODES.items()
+                    if isinstance(node, types)
+                )
             children = ",".join(
                 type(child).__name__ for child in ast.iter_child_nodes(node)
             )
@@ -94,16 +124,24 @@ def _structure(sources):
                     if module is not None:
                         api = ".".join([module, *reversed(attributes)])
                         families["mechanism"].update(api.encode() + b"\n")
-    return {key: value.hexdigest() for key, value in families.items()} if parsed else {}
+    signals = (
+        {key: value.hexdigest() for key, value in families.items()} if parsed else {}
+    )
+    if coarse and size:
+        signals["structureProfile"] = {
+            name: _profile_bucket(counts[name], size) for name in _PROFILE_NODES
+        }
+    return signals
 
 
-def describe(sources: dict[str, str], evaluation: dict | None) -> dict:
+def describe(sources: dict[str, str], evaluation: dict | None, *, coarse=False) -> dict:
     """Fingerprint authorized Python and an optional trusted evaluator projection.
 
     The projection is a top-level platform field. Arbitrary evaluator artifacts,
     solver diagnostics, data, literals, and names are not surfaced. Runtime
     features have a declared normalized [0, 1] scale. Repeat scores represent
     valid measurements of this same version under the same frozen protocol.
+    The optional structure profile contains only fixed AST frequency buckets.
     """
     result = evaluation or {}
     raw = result.get("searchObservation") if result.get("valid") is True else None
@@ -133,7 +171,47 @@ def describe(sources: dict[str, str], evaluation: dict | None) -> dict:
         spread = max(repeats) - min(repeats)
         if isfinite(spread):
             evidence["observedRepeatSpread"] = spread
-    return _structure(sources) | evidence
+    return _structure(sources, coarse=coarse) | evidence
+
+
+def structure_profile(signal) -> dict:
+    """Return the bounded profile from a recorded development signal."""
+    profile = signal.get("structureProfile") if isinstance(signal, dict) else None
+    if (
+        isinstance(profile, dict)
+        and profile.keys() == _PROFILE_NODES.keys()
+        and all(type(value) is int and 0 <= value <= 4 for value in profile.values())
+    ):
+        return profile
+    return {}
+
+
+def _profile_concentration(rows):
+    profiles = [structure_profile(signal) for _, signal in rows]
+    if not all(profiles):
+        return None
+    branches = {
+        (event.get("selectionEvidence") or {}).get("branch") or event.get("parent")
+        for event, _ in rows
+    } - {None}
+    if len(branches) < 2 or any(
+        max(profile[name] for profile in profiles)
+        - min(profile[name] for profile in profiles)
+        > 1
+        for name in _PROFILE_NODES
+    ):
+        return None
+    # Conflicting measurements veto a structural match even when some rows
+    # lack the same measurements. Missing features do not confirm similarity.
+    observed = {}
+    for event, signal in rows:
+        for behavior in (event.get("behavior"), signal.get("behavior")):
+            for name, value in (behavior or {}).items():
+                if _numeric(value) and 0 <= value <= 1:
+                    observed.setdefault(name, []).append(value)
+    if any(max(values) - min(values) > 0.10 for values in observed.values()):
+        return None
+    return "similar_structure_profile"
 
 
 def concentration(events):
@@ -142,6 +220,14 @@ def concentration(events):
     structural = [s for s in signals if "mechanism" in s]
     if len(structural) < 3:
         return None
+    if any("structureProfile" in signal for signal in structural):
+        return _profile_concentration(
+            [
+                (event, signal)
+                for event, signal in zip(events, signals, strict=True)
+                if "mechanism" in signal
+            ]
+        )
     same_mechanism = len({s["mechanism"] for s in structural}) == 1
     if len({(s["representation"], s["control"]) for s in structural}) != 1:
         return None

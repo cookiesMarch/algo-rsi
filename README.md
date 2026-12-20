@@ -1,10 +1,10 @@
 # Algo RSI
 
-在本机导入 Python 项目，先用自己的数据测基线，再决定是否授权 Codex 生成新代码。OpenEvolve 负责逐轮调度与选优。从「实验记录」可离线复算随附的[整仓十轮实验](docs/final-demo/projects.md#真实配送实验)和[双文件两轮实验](evidence/custom/README.md)，复算不调用模型。
+在本机导入 Python 项目，先用自己的数据测基线，再决定是否授权所选模型生成新代码。OpenEvolve 负责逐轮调度与选优。从「实验记录」可离线复算随附的[整仓十轮实验](docs/final-demo/projects.md#真实配送实验)和[双文件两轮实验](evidence/custom/README.md)，复算不调用模型。
 
 ## 在新电脑上启动
 
-建议使用 macOS，整仓评测依赖系统的 `/usr/bin/sandbox-exec`。先安装 Git 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，并使用有仓库读取权限的 GitHub 账号登录。前端无需单独构建。
+建议使用 macOS，整仓评测依赖系统的 `/usr/bin/sandbox-exec`。先安装 Git 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。前端无需单独构建。
 
 ```sh
 git clone https://github.com/cookiesMarch/algo-rsi.git
@@ -19,15 +19,54 @@ uv sync --frozen
 uv run --frozen python -m algo_rsi.server --port 8812
 ```
 
-首次验证时，打开[配送实验回放](http://127.0.0.1:8812/projects?run=32a8ed3cee64408787c85da44c5f2b09)，确认能看到历史版本和路线。回放无需 Codex 登录。要运行新的 AI 实验，需另行安装并登录 Codex CLI，在页面确认发送内容和预算。
+打开[实验记录](http://127.0.0.1:8812/#history)即可查看两份真实实验，无需模型账号或本地历史。
+
+- [26 圆填充](http://127.0.0.1:8812/projects?run=874af9a4775b4f4589d805552bf53d9b)从随机贪心出发，单线程 NumPy，每次求解最多 200 秒。开发最佳 P06 的半径和为 2.6359830849170796，略低于实验参考值 2.635983084919。保存布局复核通过。单实例没有独立复评，推荐字段仍为 P00。
+- [GH1000 配送](http://127.0.0.1:8812/projects?run=69669424caa248d19a80af7c6ba2b256)每例 5 秒，逐例车次不超过原始算法。P40 在开发集的总距离从 271303.0 降至 241291.6，独立测试集从 257112.8 降至 227623.4。两组各 6 例，客户相同、时间窗不同，测试集此前已使用。结果仅说明此次对照的表现。
+
+点击版本查看父代差异，在「最终结果」下载算法模块与保存解。公开 ZIP 仅含获准展示的算法源码，运行外壳与实验数据不在压缩包中。公开回放省略原始输入和模型回执，不提供完整复算或一键复用。已有同一实验的本机保留原记录与原有功能。配送独立测试集使用仓内已有的公开基准，搜索期间与开发集分离，不能视为保密盲测。配送基准来源为 [PyVRP Instances](https://github.com/PyVRP/Instances/tree/7474b068a8effa7f39448b241314b615c9271525/VRPTW)，见[许可](examples/gh400-study/LICENSE.txt)。
+
+### 从相同的初始算法开始
+
+在「新建实验」中选择下表的项目文件夹。只导入该目录，预算文件留在外面供核对。新实验会重新评测 P00，使用当前引擎，不继承回放中的代码改动、成绩或任何授权。
+
+| 项目文件夹 | 原实验搜索上限 | 实际请求 | 求解条件 |
+| --- | --- | --- | --- |
+| [examples/try-circle](examples/try-circle) | [2700 秒、60 次](examples/budgets/circle.json) | 12 次 | 仅 NumPy，单线程，每次最多 200 秒 |
+| [examples/gh1000-e](examples/gh1000-e) | [1200 秒、40 次](examples/budgets/vrptw.json) | 40 次 | 六例并行，每例最多 5 秒 |
+
+核对可修改模块、受保护文件及依赖，按需调整时长、调用上限和高级配置。上表是当次实验的上限，导入后的建议值可能不同。配送目录自带的登记配置为 900 秒、60 次，复用展示预算时请改为表中数值。圆形填充的目标分仅用于本地停止判断，请勿把参考值写入问题描述、代码或讨论。
+
+只查看历史无需模型登录。预检和基线需要 macOS 隔离环境、Python 3.12 和 uv，登记的 NumPy 环境使用 macOS 14 或更高版本的 Apple Silicon 机器，首次准备数值依赖需要网络。要运行新的 AI 实验，需安装并配置所选 CLI，在页面确认发送内容和预算。
 
 打开[本机工作台](http://127.0.0.1:8812/)。如该地址已有工作台，直接使用，或选择其他空闲端口。默认数据目录为系统临时目录下的 `algo-rsi-workspace`，重启用相同目录可重载。需要长期保存时用 `--data-dir` 指向仓库外的专用持久目录。该目录包含原始数据、算法、评测器和模型请求，请妥善保管。
 
 可在数据目录新增 UTF-8 文件 `run-labels.json`，以完整整仓实验 ID 为键、1–120 字符的单行显示名为值。重启工作台后，本机整仓实验列表与结果页显示该名称。
 
-### 提案模型
+## 全局切换模型供应商
 
-整仓提案使用本机 Codex CLI。默认每次提案按 90% 选择 `gpt-6.1-terra`，按 10% 选择 `gpt-6.2-sol`。启动服务时可用环境变量 `ALGO_RSI_PROPOSAL_MODELS` [覆盖权重或固定单模型](docs/final-demo/strategy.md#提案模型)。预检冻结配置，失败计次，调用上限不变。
+在仓库根目录运行 `./rsi model status`。选择对新任务生效，工作台无需重启。以下命令也可用 `uv run --frozen python -m algo_rsi.model_cli` 代替 `./rsi`。
+
+```sh
+./rsi model status
+./rsi model use qoder
+./rsi model use codex
+```
+
+实验设计师、OpenEvolve 提案和技术总结共用一个供应商。设计师从首次发送预览起保持同一供应商，避免把已有讨论转发给另一家。进化在预检时冻结模型权重。要使用新供应商，请重新开讨论或重新预检。技术总结单独授权，预览后切换供应商需重新确认。调用失败计次，系统不会改用另一家。旧版固定 Codex 的 Git 演示在选择 Qoder 后禁止启动，仍可离线回放。
+
+本地文件 `~/.algo-rsi/config.toml` 缺省使用 Codex。配置示例使用默认值。可在 `[llm.qoder]` 中填写相同字段，模型名必须来自该账户实际可用的目录。`model` 供设计师和报告使用，`weights` 用于提案。仅填 `model` 时也用于全部提案。仅 Codex 提案可通过 `ALGO_RSI_PROPOSAL_MODELS` [覆盖权重](docs/final-demo/strategy.md#提案模型)。
+
+```toml
+[llm]
+provider = "codex"
+
+[llm.codex]
+model = "gpt-6.2-sol"
+weights = { "gpt-6.1-terra" = 90, "gpt-6.2-sol" = 10 }
+```
+
+使用 Qoder 时，命令和工作台进程都需找到 `qodercli`，并在各自环境中具备隔离进程可用的认证。对使用私有登录目录的 CLI，可将 `QODER_CONFIG_DIR` 指向登录配置根目录，隔离进程只挂接当前用户私有的 `.auth` 子目录。环境认证优先，可通过 `QODER_PERSONAL_ACCESS_TOKEN` 或 `QODER_SERVICE_ACCOUNT_KEY` 提供，请勿写入配置文件或项目。适配器使用临时工作区与临时 HOME，禁用工具、MCP、会话持久化和自动重试。切换时先读取模型目录，接受以 `MODEL` 为表头的单列目录，或 JSON 数组、带有 `models` 数组的 JSON 对象，元素为型号字符串或含 `id` 的对象。Qoder 默认使用 DeepSeek-Flash 90% 和 Qwen4-Max 10%，设计与报告用 DeepSeek-Flash。可在 `[llm.qoder]` 配置 `model` 和 `weights`，只设 `model` 时固定单模型，只设权重时由最高权重模型承担设计与报告。目录不可用、指定型号缺失或输出无法识别都会报错，快捷命令保留上次配置。查看状态只核对配置和命令可用性，不能证明付费额度或实际请求一定成功。
 
 ## 只用一份数据
 
@@ -47,7 +86,7 @@ uv run --frozen python -m algo_rsi.server --port 8812
 
 ## 整仓实验
 
-在「进化策略」选择搜索强度，展开高级配置可改停止条件、采样比例与岛间迁移。选择预设不会提高调用上限。超过 4 次请求时启动前须再次确认。详见[策略说明](docs/final-demo/strategy.md)。
+在「搜索预算」设置搜索时长、调用上限和可选目标分数。展开高级配置可改停止条件、采样比例与岛间迁移。超过 4 次请求时启动前须再次确认。详见[策略说明](docs/final-demo/strategy.md)。
 
 打开[整仓工作台](http://127.0.0.1:8812/projects)，选择配送、需求预测、补货仿真或自己的可信文件夹。在文件树中核对入口、评测器和可修改范围，先测基线。支持模块、顶层函数和多个具名 EVOLVE-BLOCK。评测器可以控制训练窗口、跨期状态、指标聚合和独立测试的保护指标。详见[项目格式与执行限制](docs/final-demo/projects.md)。
 
@@ -55,7 +94,7 @@ uv run --frozen python -m algo_rsi.server --port 8812
 
 [PyVRP 单例实测](evidence/gh400/README.md)使用两次真实 Codex 提案。5 秒开发最佳 10388.3，未达到原版 15 秒的 10366.7。可查看[回放与下载](http://127.0.0.1:8812/projects?run=63f752bca03c453db3e0aac6a1aa9a8a)。
 
-点击[SKU 进化树](http://127.0.0.1:8812/projects?run=fca3cf64a98b9ab99ad21557280a197b)，选择节点查看父代、迁移、分数和 Diff，可下载对应版本。旧版配送五轮、需求预测和补货回放使用受控响应和真实的本地执行。新实验只走 Codex，失败会记录在实验中。运行整仓评测需要 macOS，支持标准库与项目内模块。
+点击[SKU 进化树](http://127.0.0.1:8812/projects?run=fca3cf64a98b9ab99ad21557280a197b)，选择节点查看父代、迁移、分数和 Diff，可下载对应版本。旧版配送五轮、需求预测和补货回放使用受控响应和真实的本地执行。新实验只使用已选供应商，失败会记录在实验中。运行整仓评测需要 macOS，支持标准库与项目内模块。
 
 ### GH1000 · PyVRP 实验 B
 

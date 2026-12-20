@@ -15,9 +15,9 @@ from algo_rsi import feasibility, proposal_context
 from algo_rsi.agent import routing
 from algo_rsi.agent.provider import ProposalProvider, matches_model
 from algo_rsi.custom.audit import (
-    SEARCH_MESSAGES,
     STOP_MESSAGES,
     check_elapsed,
+    messages_for,
     search_status,
 )
 from algo_rsi.custom.engine import controller_for
@@ -62,8 +62,8 @@ def prepare(
     saved_output=None,
 ):
     if replay_record is not None and "modelPolicy" in replay_record:
-        check(replay_record["mode"] == "codex")
         model_policy = replay_record["modelPolicy"]
+        check(replay_record["mode"] == routing.provider_of(model_policy))
         routing.validate(model_policy)
     validate(strategy, allow_followup=True)
     # Bind stage-specific semantics on new plans even for older manifests.
@@ -147,24 +147,42 @@ def prepare(
         )
         check(fields["controllerPolicy"] in ("continuous-1", "continuous-2"))
     if fields.get("controllerPolicy") == "continuous-2":
-        # Two model turns may overlap. Timed evaluations share one solve slot.
+        # Only reviewed profiles change the default worker count. The host
+        # verifies the original numeric tree, judge, input and single-thread
+        # environment. A project's own dependency pins cannot opt it in.
+        profile = environment.sampling_profile(files, config)
+        independent = profile is not None and profile.independent_solve
+        managed = native or independent
         parallel = not study and min(limit, strategy["iterations"]) > 1
-        requested = (
-            frozen.get("candidateWorkers", 1)
-            if frozen is not None
-            else 2
-            if os.environ.get("ALGO_RSI_CANDIDATE_WORKERS") == "2"
-            else 1
-        )
+        if frozen is not None:
+            requested = frozen.get("candidateWorkers", 1)
+        else:
+            default = "2" if managed else "1"
+            requested = (
+                2 if os.environ.get("ALGO_RSI_CANDIDATE_WORKERS", default) == "2" else 1
+            )
         fields["candidateWorkers"] = requested if parallel else 1
         check(type(requested) is int and requested in (1, 2))
+        if managed and (frozen is None or "solveSlots" in frozen):
+            fields["solveSlots"] = fields["candidateWorkers"] if independent else 1
     if frozen is not None:
+        check(
+            "solveSlots" not in frozen
+            or (
+                type(frozen["solveSlots"]) is int
+                and frozen["solveSlots"] == fields.get("solveSlots")
+            )
+        )
         check(frozen.get("controllerPolicy") == fields.get("controllerPolicy"))
     if strategy.get("qualitySearch"):
         fields["qualityContext"] = quality.policy(strategy, frozen).copy()
     if fields.get("qualityContext") == quality.AUTONOMOUS_POLICY:
         if frozen is None or "researchPolicy" in frozen:
             fields["researchPolicy"] = 1
+            if fields.get("controllerPolicy") == "continuous-2" and (
+                frozen is None or "exchangePolicy" in frozen
+            ):
+                fields["exchangePolicy"] = 1
         profile = environment.sampling_profile(files, config)
         if profile and profile.unordered_rows == "circles":
             fields["feedbackProfile"] = "circle-v1"
@@ -175,6 +193,13 @@ def prepare(
                 or (
                     type(frozen["researchPolicy"]) is int
                     and frozen["researchPolicy"] == fields.get("researchPolicy")
+                )
+            )
+            and (
+                "exchangePolicy" not in frozen
+                or (
+                    type(frozen["exchangePolicy"]) is int
+                    and frozen["exchangePolicy"] == fields.get("exchangePolicy")
                 )
             )
             and frozen.get("feedbackProfile") == fields.get("feedbackProfile")
@@ -307,7 +332,12 @@ def check_environment(study):
         (gh_c if study is gh_c else gh_native).check_environment()
 
 
-def begin(folder, files, plan, mode="codex"):
+def begin(folder, files, plan, mode=None):
+    frozen_provider = routing.provider_of(plan.get("modelPolicy", {}))
+    if mode is None:
+        mode = frozen_provider
+    if "modelPolicy" in plan:
+        check(mode == frozen_provider)
     folder.mkdir(mode=0o700, parents=True)
     save(folder / "snapshot.json", files)
     record = {k: v for k, v in plan.items() if k != "preview"}
@@ -374,8 +404,8 @@ def controller(files, cfg, db, provider, *, native=False):
             **options,
         )
         if getattr(db, "asynchronous", False) and environment.long_task(cfg):
-            # OpenEvolve times the entire callback, including waiting for a
-            # sibling's solve slot. The sandbox still enforces each solve.
+            # Keep the historical outer watchdog for the callback including
+            # native prefetch. The sandbox enforces each individual solve.
             engine.config.evaluator.timeout = environment.TURN_SECONDS * db.workers
         engine.start()
         try:
@@ -431,6 +461,7 @@ class Trial:
                 {
                     "workers": record.get("candidateWorkers", 1),
                     "asynchronous": self.asynchronous,
+                    "exchange": record.get("exchangePolicy") == 1,
                 }
                 if self.continuous
                 else {}
@@ -618,9 +649,14 @@ class Trial:
                     else {}
                 ),
                 **(
+                    {"searchClock": slots.clock}
+                    if slots and "solveSlots" in record
+                    else {}
+                ),
+                **(
                     {"solveSlot": str(folder / "solve.lock")}
                     if slots
-                    and self.search.workers > 1
+                    and self.search.workers > record.get("solveSlots", 1)
                     and (
                         self.native
                         or self.cfg.get("environment")
@@ -640,12 +676,13 @@ class Trial:
             receipt["prompt"] == prompt
             and receipt["prompt_sha256"] == sha256(prompt.encode()).hexdigest()
         )
-        if self.record["mode"] == "codex":
+        if self.record["mode"] in ("codex", "qoder"):
             check(
                 matches_model(
                     receipt,
                     start.get("requestedModel", routing.LEGACY_MODEL),
                     strict="modelPolicy" in self.record,
+                    provider=self.record["mode"],
                 )
             )
         else:
@@ -703,7 +740,7 @@ class Trial:
         self.record.update(
             status="interrupted",
             reason=(
-                f"另一通道已停止（{SEARCH_MESSAGES[partner_block]}），已保留完成的版本与回执"
+                f"另一通道已停止（{messages_for(self.record['mode'])[partner_block]}），已保留完成的版本与回执"
                 if partner_block
                 else "流水线中断，已保留完成的版本与回执"
             ),
@@ -864,7 +901,9 @@ class Trial:
                     "searchObservation": gh_e_discovery.score_observation(result)
                 }
             start["mechanismSignals"] = search_signals.describe(
-                scope.preview(child, self.cfg), observed
+                scope.preview(child, self.cfg),
+                observed,
+                coarse=self.record.get("exchangePolicy") == 1,
             )
             start["constraintFeedback"] = constraint_feedback.summarize(
                 self.record, result
@@ -907,7 +946,7 @@ class Trial:
                 result["feedback"]
                 if guard_result
                 or ("study" in self.record and result and not result["valid"])
-                else SEARCH_MESSAGES[verdict]
+                else messages_for(self.record["mode"])[verdict]
             ),
             "hypothesis": hypothesis,
             "evaluation": result,
@@ -1115,7 +1154,7 @@ class Trial:
         status = search_status(ending)
         report = None
         selected = "P00"
-        reason = STOP_MESSAGES.get(ending) or SEARCH_MESSAGES[ending]
+        reason = STOP_MESSAGES.get(ending) or messages_for(record["mode"])[ending]
         if (
             status == "completed"
             and (self.native or self.valid >= 2)
@@ -1198,7 +1237,9 @@ class Trial:
 
     def _verify(self):
         record = self.record
-        check(record["mode"] in ("offline", "codex"))
+        check(record["mode"] in ("offline", "codex", "qoder"))
+        if record["mode"] == "qoder":
+            check(routing.provider_of(record["modelPolicy"]) == "qoder")
         check(record["createdAt"] <= record["decisionAt"] <= record["completedAt"])
         check(
             record.get("confirmedLimit")

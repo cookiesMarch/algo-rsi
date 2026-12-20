@@ -11,6 +11,7 @@ from time import monotonic
 from algo_rsi.agent import routing
 from algo_rsi.agent.codex import CodexAgent
 from algo_rsi.agent.provider import ProposalProvider, check_model_text
+from algo_rsi.agent.qoder import QoderAgent
 from algo_rsi.custom.worker import fitness, write
 from algo_rsi.experiment.records import digest, encode, lock, save
 from algo_rsi.projects import design_tasks, pipeline, scope, task
@@ -353,7 +354,7 @@ class Client:
             if budget <= 0:
                 write(path / "nativeCutoff.json", True)
                 return None
-            if isinstance(agent, CodexAgent):
+            if isinstance(agent, (CodexAgent, QoderAgent)):
                 agent = replace(agent, timeout=min(agent.timeout, budget))
         # Serialize the final dispatch decision with the product stop action.
         # Only the trusted host sees this path. The provider and candidate do not.
@@ -365,6 +366,7 @@ class Client:
                 save(path / "unsent.json", True)
                 return None
             save(path / "started.json", g["id"])
+        requested = monotonic()
         receipt = agent.request(
             message,
             lambda text: decode(
@@ -383,6 +385,12 @@ class Client:
                 and g["sampling"]["experiment"]["explorationType"] == "independent",
             ),
         )
+        if "searchClock" in g:
+            clock = g["searchClock"]
+            receipt["execution"] = {
+                "modelStart": requested - clock,
+                "modelEnd": monotonic() - clock,
+            }
         if receipt["status"] == "ok" and receipt["response"].get("duplicate"):
             receipt["status"] = "duplicate"
         save(path / "receipt.json", receipt)
@@ -396,17 +404,32 @@ def evaluate(program_path: str, *, directory: str):
     folder = Path(directory)
     g, parent, files = context(folder)
     path = folder / g["id"]
+    queued = monotonic()
     with (
         lock(Path(g["evaluationLease"])) if "evaluationLease" in g else nullcontext(),
         lock(Path(g["solveSlot"])) if "solveSlot" in g else nullcontext(),
     ):
         if (folder / "closed").exists():
             raise TimeoutError("Search closed")
-        return _measure(program_path, g, parent, files, path)
+        acquired = monotonic()
+        receipt = json.loads((path / "receipt.json").read_bytes())
+        times = []
+        result = _measure(program_path, g, parent, files, path, receipt, times)
+        if "searchClock" in g:
+            clock = g["searchClock"]
+            execution = receipt["execution"]
+            execution.update(waitStart=queued - clock, slotStart=acquired - clock)
+            if times:
+                # A reviewed numeric task has exactly one sandbox invocation.
+                # Native multi-instance tasks time the whole batch, not a case.
+                start, end = times
+                execution.update(solveStart=start - clock, solveEnd=end - clock)
+            execution["slotEnd"] = monotonic() - clock
+            save(path / "receipt.json", receipt)
+        return result
 
 
-def _measure(program_path, g, parent, files, path):
-    receipt = json.loads((path / "receipt.json").read_bytes())
+def _measure(program_path, g, parent, files, path, receipt, times):
     child = scope.apply(parent, g["config"], receipt["response"]["changes"])
     scope.check(
         Path(program_path).read_bytes()
@@ -429,9 +452,11 @@ def _measure(program_path, g, parent, files, path):
             )
             if gh_study.full(study):
                 baseline["verified_baseline"] = True
+            times.append(monotonic())
             result = study.measure(
                 child, g["config"], deadline=g["nativeDeadline"], **baseline
             )
+            times.append(monotonic())
         except gh_native.RunnerUnavailable:
             write(path / "nativeUnavailable.json", True)
             raise
@@ -442,7 +467,13 @@ def _measure(program_path, g, parent, files, path):
             ):
                 result = task.measure(files, g["config"], child, site=site)
         else:
-            result = task.measure(files, g["config"], child, site=site)
+            result = task.measure(
+                files,
+                g["config"],
+                child,
+                site=site,
+                solve_times=times if "searchClock" in g else None,
+            )
         result = task.enforce_search_guards(
             result, g["config"], g.get("baselineMetrics", {})
         )

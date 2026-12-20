@@ -1,7 +1,6 @@
 import {h} from './ui.js'
 import {isNativeStudy,studyScoreLabel} from './gh-results.js'
 
-const names = {quick:'快速验证',standard:'常规探索',deep:'深度优化',research:'长期研究'}
 const labels = {
   iterations:'有效迭代上限', patience:'连续未改善轮数', seconds:'搜索总时长（秒）',
   target:'目标分数', islands:'岛屿数', population:'种群容量', archive:'精英容量',
@@ -9,13 +8,14 @@ const labels = {
   migrationInterval:'迁移间隔（代）', migrationRate:'迁移比例 %', seed:'随机种子'
 }
 const phasedTasks='根据近期开发集反馈和剩余预算，在广泛探索、深入优化、突破停滞和精细收敛之间切换。调用上限不变。'
-const searchModes = {
-  classic:['经典搜索','按当前岛屿与亲本采样比例搜索。'],
-  native:['OpenEvolve 原生采样','由 OpenEvolve 选取亲本和参考程序。'],
-  quality:['质量搜索','跟进新最佳，停滞时尝试较少使用的其他版本。'],
-  adaptive:['自适应搜索',phasedTasks+'独立设计可在授权范围内重写算法。']
+function modeLabel(s) {
+  if (s.searchMode==='adaptive') return '自适应搜索'
+  if (s.searchMode==='native') return 'OpenEvolve 原生采样'
+  if (s.searchMode) return s.searchMode
+  if (s.qualitySearch) return '质量搜索 · 含新最佳跟进'
+  return s.followNewBest?'刷新最佳后优先跟进':'经典搜索'
 }
-const manualFields = new Set(['target','seconds'])
+const populationFields=['islands','population','archive','migrationInterval','migrationRate']
 const reasons = {
   insufficient_time:'剩余预算不足以完成一轮提案与完整求解',
   calls:'达到调用上限', iterations:'达到有效迭代目标', patience:'连续未改善',
@@ -41,11 +41,8 @@ export function strategyInput() {
     field('advanced').open=true
     throw Error('种群容量不能小于岛屿数或精英容量')
   }
-  const mode=field('searchMode')?.value
-  if (mode && mode!=='classic') {
-    s.qualitySearch=true
-    if (mode!=='quality') s.searchMode=mode
-  } else if (field('followNewBest')?.checked) s.followNewBest=true
+  // The historical file-only API accepts the original strategy fields only.
+  if (field('strategy').dataset?.qualitySearch!=null) return {...s,qualitySearch:true,searchMode:'adaptive'}
   return s
 }
 
@@ -84,87 +81,85 @@ function migrationHint(s,cap) {
 }
 
 // Keep this calculation in step with custom.strategy.recommend_budget.
-export function recommendBudget(s,limit) {
+export function recommendBudget(s,limit,manual={}) {
   const rounds=Math.min(s.iterations,limit)
-  const islands=Math.min(s.islands,Math.max(1,Math.floor(rounds/4)))
-  const population=Math.min(s.population,rounds+1)
-  const archive=Math.min(s.archive,Math.ceil(rounds/4),population)
-  const migrationRate=islands>1?s.migrationRate:0
-  const migrationInterval=migrationRate
-    ?Math.min(s.migrationInterval,Math.floor(rounds/(2*islands))):s.migrationInterval
+  const islands=manual.islands??Math.min(s.islands,Math.max(1,Math.floor(rounds/4)))
+  const population=manual.population??Math.max(islands,manual.archive??1,Math.min(s.population,rounds+1))
+  const archive=manual.archive??Math.min(s.archive,Math.ceil(rounds/4),population)
+  const migrationRate=manual.migrationRate??(islands>1?s.migrationRate:0)
+  const migrationInterval=manual.migrationInterval??(migrationRate
+    ?Math.min(s.migrationInterval,Math.max(1,Math.floor(rounds/(2*islands)))):s.migrationInterval)
   return {islands,population,archive,migrationInterval,migrationRate}
 }
 
-function budgetAdvice(s,max) {
-  const fields=['islands','population','archive','migrationInterval','migrationRate']
-  if (!Number.isInteger(max) || max<1 || fields.some(key=>!field(key).validity.valid) ||
-      s.population<Math.max(s.islands,s.archive)) return null
-  const advice=recommendBudget(s,max)
-  if (fields.every(key=>s[key]===advice[key])) return null
-  return advice
+function populationSummary(s) {
+  const migration=s.islands>1 && s.migrationRate?`每 ${s.migrationInterval} 代迁移 ${s.migrationRate}%`:'迁移关闭'
+  return `${s.islands} 岛、种群 ${s.population}、精英 ${s.archive}、${migration}`
 }
 
-export function configure({presets,bounds,maxCalls}) {
+export function configure({bounds,maxCalls}) {
   const el=field('strategy')
   const entries = keys=>keys.map(key=>entry(key,bounds)).join('')
   el.innerHTML = `<div class="strategy-head"><h2>搜索预算</h2></div>
     <div class="strategy-row" id="budget-fields">
       ${entry('seconds',bounds)}
       <label>模型调用上限（次）<input id="limit" type="number" required min="1" max="${maxCalls}" value="2" step="1" inputmode="numeric" aria-describedby="attempt-hint"></label>
+      ${entry('target',bounds)}
     </div>
     <div id="attempt-hint" role="status"></div>
     <details id="advanced"><summary>高级配置</summary>
-    <small id="preview"></small>
-    <div class="presets" role="group" aria-label="搜索强度">${Object.entries(names).map(([key,label])=>
-      `<button type="button" data-preset="${key}">${label}</button>`).join('')}</div>
-    ${el.dataset?.qualitySearch!=null?`<div class="quality-settings">
-      <label>搜索方式 <select id="searchMode" aria-describedby="search-mode-help">
-        ${Object.entries(searchModes).map(([key,[label]])=>`<option value="${key}"${key==='adaptive'?' selected':''}>${label}</option>`).join('')}
-      </select></label>
-      <small id="search-mode-help"></small>
-      <div class="migration-advice">
-        <span id="budget-advice" role="status"></span>
-        <button type="button" class="secondary" id="apply-budget-advice" aria-describedby="budget-advice" hidden>采用预算建议</button>
-      </div>
-    </div>`:''}
+      <small id="preview"></small>
       <h3>停止条件</h3>
-      <div class="strategy-grid">${entries(['target','iterations','patience'])}</div>
+      <div class="strategy-grid">${entries(['iterations','patience'])}</div>
       <small>连续未改善轮数填 0 表示关闭早停。无效提案不计入有效迭代。</small>
       <h3>种群与精英</h3><div class="strategy-grid">${entries(['islands','population','archive','bins'])}</div>
       <h3>亲本采样<span id="proportions"></span></h3><div class="strategy-grid">${entries(['exploration','exploitation','weighted'])}</div>
-      ${el.dataset?.followNewBest!=null?'<div><label><input type="checkbox" id="followNewBest"> 刷新最佳后优先跟进</label></div><small id="followup-help">用一次提案继续探索最新最佳。两次跟进之间至少安排两次常规采样。</small>':''}
       <h3>迁移与复现</h3><div class="strategy-grid">${entries(['migrationInterval','migrationRate','seed'])}</div>
       <small>迁移比例填 0 表示关闭。种子控制本地采样，模型返回的代码可能不同。</small>
     </details>`
-  let selected='quick', project=null, advice=null
+  let project=null
   const overrides=new Set()
+  const defaults={seconds:0,target:null,bins:10,exploration:25,exploitation:65,weighted:10,seed:42}
+  function reset() {
+    overrides.clear()
+    for (const [key,value] of Object.entries(defaults)) {
+      field(key).value=(project?.strategy??defaults)[key]??value??''
+    }
+    // Imported strategies are input to a new draft, never an authorization.
+    field('limit').value=project?(project.limit??''):2
+    field('patience').value=0
+    field('iterations').value=''
+    for (const key of populationFields) field(key).value=''
+    update()
+  }
   function derive(cap) {
-    const p=presets[selected]
-    if (!p) return
-    const set=(key,value)=>{ if (!overrides.has(key)) field(key).value=value }
-    set('iterations',Math.min(cap,p.iterations,project?.maxIterations??bounds.iterations[1]))
-    const rounds=Math.min(cap,field('iterations').valueAsNumber)
+    if (!overrides.has('iterations')) {
+      field('iterations').value=Math.min(cap,project?.maxIterations??bounds.iterations[1])
+    }
+    const iterations=field('iterations').valueAsNumber
+    const rounds=Math.min(cap,iterations)
     if (!Number.isInteger(rounds) || rounds<1) return
-    set('patience',Math.min(p.patience,Math.floor(rounds*0.6)))
-    set('islands',Math.min(p.islands,rounds))
-    const islands=field('islands').valueAsNumber
-    if (!Number.isInteger(islands) || islands<1) return
-    const available=Math.ceil((rounds-1)/islands)
-    set('migrationInterval',available>=2?Math.min(p.migrationInterval,available):p.migrationInterval)
-    const interval=field('migrationInterval').valueAsNumber
-    set('migrationRate',islands>1 && interval<=available?p.migrationRate:0)
+    const manual=Object.fromEntries([...overrides].map(k=>[k,field(k).valueAsNumber]))
+    if (Object.values(manual).some(v=>!Number.isFinite(v))) return
+    // No preset ceilings. Allocate roughly four rounds per island at small
+    // budgets, scaling more slowly for longer searches.
+    const advice=recommendBudget({
+      iterations,islands:Math.min(8,Math.ceil(Math.sqrt(rounds/2)),manual.population??Infinity),
+      population:bounds.population[1],archive:bounds.archive[1],
+      migrationInterval:Math.min(rounds,bounds.migrationInterval[1]),migrationRate:10
+    },cap,manual)
+    for (const [key,value] of Object.entries(advice)) {
+      if (!overrides.has(key)) field(key).value=value
+    }
   }
   function update(event) {
     const cap=field('limit').valueAsNumber
-    const automatic=['iterations','patience','islands','migrationInterval','migrationRate']
-    if (automatic.includes(event?.target?.id)) overrides.add(event.target.id)
+    const id=event?.target?.id
+    if (id==='iterations' || populationFields.includes(id)) overrides.add(id)
     const capLimit=project?.maxCalls??maxCalls
     const valid=cap>=1 && cap<=capLimit && Number.isInteger(cap)
-    if (valid && event?.target?.id!=='searchMode') derive(cap)
+    if (valid) derive(cap)
     const s=values()
-    for (const node of el.querySelectorAll('[data-preset]')) {
-      node.setAttribute('aria-pressed',String(node.dataset.preset===selected))
-    }
     const total=s.exploration+s.exploitation+s.weighted
     field('proportions').textContent = '合计 '+(Number.isFinite(total)?total+'%':'—')
     field('proportions').classList.toggle('warn',total!==100)
@@ -178,62 +173,16 @@ export function configure({presets,bounds,maxCalls}) {
     const details=[
       '失败也计次。',
       usablePatience(s,max)?`连续 ${s.patience} 轮未改善即早停。`:'',
-      reservation(s.seconds,solve)||(s.seconds>0?(project||['native','adaptive'].includes(field('searchMode')?.value)?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
+      reservation(s.seconds,solve)||(s.seconds>0?(el.dataset?.qualitySearch!=null?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
       s.target!=null?`达标分 ${s.target}。`:'',
     ]
     hint.textContent=valid ? rounds+details.join('') :
       '调用上限请输入 1–'+capLimit+' 的整数'
-    const mode=field('searchMode')
-    if (mode) {
-      const follow=field('followNewBest')
-      if (follow) {
-        follow.disabled=mode.value!=='classic'
-        field('followup-help').textContent=follow.disabled?'所选搜索方式自行决定何时跟进最佳。':
-          '用一次提案继续探索最新最佳。两次跟进之间至少安排两次常规采样。'
-      }
-      field('search-mode-help').textContent=searchModes[mode.value][1]
-      advice=valid?budgetAdvice(s,max):null
-      const migration=advice?.migrationRate
-        ?`每 ${advice.migrationInterval} 代迁移 ${advice.migrationRate}%`:'关闭迁移'
-      field('budget-advice').textContent=advice
-        ?`按最多 ${max} 轮建议 ${advice.islands} 岛、种群 ${advice.population}、精英 ${advice.archive}、${migration}。调用上限与时限不变。`:''
-      field('apply-budget-advice').hidden=!advice
-    }
     field('preview').textContent = [`${s.islands||'—'} 岛`, `种群 ${s.population||'—'}`,
       `精英 ${s.archive||'—'}`, valid?migrationHint(s,cap):''].filter(Boolean).join(' · ')
   }
-  function apply(key,initial=false) {
-    selected=key
-    overrides.clear()
-    for (const [k,v] of Object.entries(presets[key])) {
-      if (initial || !manualFields.has(k)) field(k).value = v ?? ''
-    }
-    el.dispatchEvent(new Event('input',{bubbles:true}))
-  }
-  el.addEventListener('click',e=>{
-    const key=e.target.closest('[data-preset]')?.dataset.preset
-    if (key) apply(key)
-    if (e.target.id==='apply-budget-advice' && advice) {
-      for (const [key,value] of Object.entries(advice)) {
-        field(key).value=value
-        overrides.add(key)
-      }
-      field('advanced').open=true
-      field('islands').focus()
-      el.dispatchEvent(new Event('input',{bubbles:true}))
-    }
-  })
   el.addEventListener('strategy:project',({detail:{settings=null,editing=false}})=>{
     if (editing && JSON.stringify(settings)===JSON.stringify(project)) return
-    const follow=field('followNewBest')
-    if (follow) follow.checked=settings?.strategy?.followNewBest===true
-    const mode=field('searchMode')
-    if (mode) mode.value=settings?.strategy?.qualitySearch===true
-      ?settings.strategy.searchMode??'quality':settings?.strategy?'classic':'adaptive'
-    if (!project && !settings) {
-      if (mode) update()
-      return
-    }
     project=settings??null
     const target=field('target')
     const targetLabel=target.parentElement?.firstChild
@@ -242,27 +191,14 @@ export function configure({presets,bounds,maxCalls}) {
     field('iterations').max=settings?.maxIterations??bounds.iterations[1]
     field('seconds').max=settings&&!settings.reused?3600:bounds.seconds[1]
     field('seconds').min=settings&&!settings.reused?1:bounds.seconds[0]
-    if (!settings) {
-      field('limit').value=2
-      apply('quick',true)
-      return
-    }
-    selected=null
-    overrides.clear()
-    field('limit').value=settings.limit??''
-    for (const [key,value] of Object.entries(settings.strategy)) {
-      if (!Object.hasOwn(labels,key)) continue
-      overrides.add(key)
-      field(key).value=value??''
-    }
-    update()
+    reset()
   })
   el.addEventListener('input',update)
   el.addEventListener('strategy:solve',update)
   el.addEventListener('invalid',e=>{
     if (field('advanced').contains(e.target)) field('advanced').open=true
   },true)
-  apply('quick',true)
+  reset()
 }
 
 function displayValue(key,value) {
@@ -285,8 +221,8 @@ function estimate(inputs,plan) {
   const earlyStop=early.length?early.join(' 或 ')+'即早停。':''
   const limits=limit<s.iterations
     ? `目标 ${s.iterations} 轮，受调用上限限制，最多 ${max} 轮。`
-    : `按迭代上限最多 ${max} 轮。`
-  // Search checks time between proposals. An admitted round can run past the budget.
+    : `最多 ${max} 轮有效迭代，不超过实际请求次数。`
+  // The legacy controller checks time between proposals.
   const reserve=reservation(s.seconds,plan.config?.environment?.solverSeconds)
   const ms=isNativeStudy(plan.study)||reserve?null:plan.preflight?.durationMs
   let forecast=''
@@ -296,7 +232,8 @@ function estimate(inputs,plan) {
     forecast=`按基线耗时 ${cost} 估计可启动 ${count} 轮，未计模型耗时。`
   }
   const overview=reached?`基线已达标（${direction==='min'?'≤':'≥'} ${s.target}），预计 0 轮，不发起提案。`:limits
-  const timing=reserve||(s.seconds?(isNativeStudy(plan.study)?'搜索时限内完成提案与开发集评测。':'到时完成当前轮后停止。'):'')
+  const runsToDeadline=isNativeStudy(plan.study) || ['native','adaptive'].includes(s.searchMode)
+  const timing=reserve||(s.seconds?(runsToDeadline?'超时未完成的提案不参与选优。':'到时完成当前轮后停止。'):'')
   const notes=reached?'':forecast+earlyStop+timing+
     (s.patience && !usablePatience(s,max)?'当前上限内不会触发连续未改善早停。':'')
   return `<p><b class="${!reached && limit<s.iterations?'budget-limited':'budget-count'}">${h(overview)}</b>${h(notes)}</p>`
@@ -321,10 +258,19 @@ export function summary(inputs,plan=null) {
     `${inputs.mode==='offline'?'受控提案':'调用上限'} ${inputs.limit} 次`
   ]
   if (config && Number.isFinite(solve)) limits.push('单次求解 ≤ '+solve+' 秒')
-  if (s.searchMode) limits.push(searchModes[s.searchMode]?.[0]??s.searchMode)
-  else if (s.qualitySearch) limits.push('质量搜索 · 含新最佳跟进')
-  else if (s.followNewBest) limits.push('刷新最佳后优先跟进')
-  else if (config) limits.push(searchModes.classic[0])
+  if (config || s.searchMode || s.qualitySearch || s.followNewBest) {
+    const original=plan?.originalStrategy
+    const previous=original && modeLabel(original)!==modeLabel(s)?modeLabel(original)+' → ':''
+    limits.push(previous+modeLabel(s))
+  }
+  if (plan && config && s.searchMode==='adaptive') {
+    const original=plan.originalStrategy
+    if (original && original.iterations!==s.iterations) {
+      limits.push(`有效迭代上限 ${original.iterations} → ${s.iterations}`)
+    }
+    if (original?.patience && !s.patience) limits.push('已关闭连续未改善早停')
+    limits.push(populationSummary(s))
+  }
   if (!plan) limits.push('目标 '+s.iterations+' 轮',s.islands+' 岛','精英 '+s.archive)
   const allocation=phasedSearch(context)?phasedTasks:
     s.searchMode==='adaptive' && context.qualityContext?.version===3?

@@ -14,7 +14,7 @@ from time import monotonic
 from uuid import uuid4
 
 from algo_rsi import definition, feasibility, holdout_reuse, insights, preflight
-from algo_rsi.agent import routing
+from algo_rsi.agent import routing, settings
 from algo_rsi.agent.provider import codex
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
 from algo_rsi.experiment.records import lock, now
@@ -35,6 +35,7 @@ from . import (
     scope,
     search,
     selftest_gate,
+    showcase,
     solution_review,
     stability,
     supplement,
@@ -149,12 +150,17 @@ class Projects:
             {"id": key, "title": title, "description": description, "demo": demo}
         )
 
-    def folder(self, key):
-        check(isinstance(key, str) and history.ID.fullmatch(key), "记录编号无效")
+    def _journal(self, key):
         for root in (self.root, history.BUNDLED):
             folder = root / key
             if folder.is_dir() and not root.is_symlink() and not folder.is_symlink():
                 return folder
+        return None
+
+    def folder(self, key):
+        check(isinstance(key, str) and history.ID.fullmatch(key), "记录编号无效")
+        if folder := self._journal(key):
+            return folder
         raise self.problem(404, "找不到项目记录")
 
     def read_record(self, folder):
@@ -170,11 +176,14 @@ class Projects:
     def summaries(self):
         rows = []
         seen = set()
-        for root in (self.root, history.BUNDLED):
+        public = showcase.root()
+        for root in (self.root, history.BUNDLED, public):
             if not root.is_dir() or root.is_symlink():
                 continue
             for folder in root.iterdir():
                 if not history.ID.fullmatch(folder.name) or folder.is_symlink():
+                    continue
+                if root == public and folder.name not in showcase.RANK:
                     continue
                 if folder.name in seen:
                     continue
@@ -187,7 +196,11 @@ class Projects:
                         folder.name == self.active,
                     )
                     if self.cache.get(folder, (None,))[0] != revision:
-                        r = self.read_record(folder)
+                        r = (
+                            showcase.load(folder)
+                            if root == public
+                            else self.read_record(folder)
+                        )
                         row = {
                             k: r[k]
                             for k in ("id", "status", "createdAt", "mode", "best")
@@ -195,22 +208,35 @@ class Projects:
                         row["title"] = r["config"]["title"]
                         if root == self.root:
                             row["title"] = self.run_labels.get(r["id"], row["title"])
-                        row["bundled"] = root == history.BUNDLED
+                        row["bundled"] = root != self.root
+                        if root == public:
+                            row["showcase"] = True
+                        if rank := showcase.RANK.get(folder.name):
+                            row["featuredRank"] = rank
                         row["attempts"] = len(r["events"])
                         row["elapsed"] = r.get("elapsed")
-                        if root == history.BUNDLED and r.get("testReport"):
+                        if row.get("featuredRank") or (
+                            root == history.BUNDLED and r.get("testReport")
+                        ):
+                            result = (
+                                r.get("frozen") if r.get("testReport") else r["best"]
+                            )
                             winner = next(
-                                (e for e in r["events"] if e["id"] == r.get("frozen")),
+                                (e for e in r["events"] if e["id"] == result),
                                 None,
                             )
                             if winner and winner.get("evaluation", {}).get("valid"):
-                                report = r["testReport"]
                                 row["scores"] = [
                                     r["baseline"]["score"],
                                     winner["evaluation"]["score"],
-                                    report["baseline"]["score"],
-                                    report["candidate"]["score"],
                                 ]
+                                if report := r.get("testReport"):
+                                    row["scores"].extend(
+                                        [
+                                            report["baseline"]["score"],
+                                            report["candidate"]["score"],
+                                        ]
+                                    )
                         self.cache[folder] = (revision, row)
                     rows.append(self.cache[folder][1])
                 except (ValueError, OSError, KeyError, TypeError):
@@ -223,7 +249,8 @@ class Projects:
                             "id": folder.name,
                         }
                     )
-        return sorted(rows, key=lambda r: r["createdAt"], reverse=True)
+        rows.sort(key=lambda r: r["createdAt"], reverse=True)
+        return sorted(rows, key=lambda r: r.get("featuredRank", len(showcase.RANK) + 1))
 
     def read(self, path, query):
         if path == "template" and not query:
@@ -246,7 +273,19 @@ class Projects:
             {"id"} if path in ("run", "stability", "frozen-source") else {"id", "pick"}
         )
         check(query.keys() == fields and all(len(v) == 1 for v in query.values()))
-        folder = self.folder(query["id"][0])
+        key = query["id"][0]
+        # Only these GETs can address a projection. All writes and snapshot
+        # operations continue to resolve real journals exclusively via folder().
+        if (
+            path in ("run", "version", "download")
+            and key in showcase.RANK
+            and self._journal(key) is None
+        ):
+            try:
+                return showcase.read(path, key, query)
+            except (OSError, ValueError, KeyError, TypeError):
+                raise self.problem(409, "公开展示记录或版本不可用") from None
+        folder = self.folder(key)
         if path == "frozen-source":
             try:
                 return frozen.view(*frozen.original(folder))
@@ -367,9 +406,12 @@ class Projects:
             self.snapshot = (meta["snapshot"], files)
             native = gh_study.registered(files, meta["config"])
             result = {
+                "guardDefinitions": intake.guard_definitions(
+                    files, meta["config"], native
+                ),
                 "fixedSeconds": 5
                 if native or timed.matches(files, meta["config"])
-                else environment.fixed_seconds(files)
+                else environment.fixed_seconds(files),
             }
             if frozen.designer_local(files):
                 result["designerLocal"] = True
@@ -379,6 +421,7 @@ class Projects:
                 settings = json.loads(files["strategy.json"])
                 max_calls = gh_study.call_cap(files, meta["config"], native)
                 result["nativeSearch"] = {
+                    "developmentCount": native.SPEC["stages"][-1],
                     "strategy": settings["strategy"],
                     "limit": min(settings["limit"], max_calls),
                     "maxCalls": max_calls,
@@ -522,6 +565,10 @@ class Projects:
                     else {}
                 ),
                 "baseline": baseline,
+                "guardDefinitions": intake.guard_definitions(
+                    files, plan["config"], native
+                ),
+                "provider": routing.provider_of(model_policy),
                 "selftestGate": gate,
                 **({"study": plan["study"]} if "study" in plan else {}),
                 **{
@@ -530,8 +577,10 @@ class Projects:
                         "promptPreview",
                         "qualityContext",
                         "researchPolicy",
+                        "exchangePolicy",
                         "controllerPolicy",
                         "candidateWorkers",
+                        "solveSlots",
                     )
                     if k in plan
                 },
@@ -640,7 +689,10 @@ class Projects:
                 return self.stopped
 
         try:
-            agents = {name: codex(name) for name in record["modelPolicy"]["weights"]}
+            agents = {
+                name: settings.client(record["mode"], name, codex=codex)
+                for name in record["modelPolicy"]["weights"]
+            }
             trial = search.Trial(folder, files, record, agents)
             asyncio.run(trial.run(admit, finish))
         except (

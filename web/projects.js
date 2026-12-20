@@ -1,7 +1,7 @@
 import {reportProject,reportIssue,syncIntake,metricName,scoreRule} from './intake.js'
 import {mountTests,offerTests,resetTests,selftestGateMessage,testExamples,testReport,testsRunning} from './selftest.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
-import {h, icon, option} from './ui.js'
+import {businessGuards, h, icon, option} from './ui.js'
 import {sourceViewer,reuseNotice} from './frozen-source.js'
 import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure,configureSolve} from './strategy.js'
@@ -15,7 +15,6 @@ import {
 
 const $=s=>document.querySelector(s)
 const form=$('#create'), dialog=$('#authorization')
-$('#guard-settings').insertAdjacentHTML('beforebegin','<div id="guard-hint" role="status" hidden></div>')
 dialog.addEventListener('close',()=>$('#summary').replaceChildren())
 const params=new URLSearchParams(location.search)
 const run=params.get('run')
@@ -93,19 +92,28 @@ function viewFile(path) {
     el.setAttribute('aria-pressed',String(el.dataset.file===path))
   }
   $('#filename').textContent=path
-  $('#source-text').textContent=state.meta.files[path]
+  $('#source-text').textContent=state.meta.files[path]??''
   $('#source-text').scrollTop=0
   showTargets()
 }
 
+function targetLabel(id) {
+  const [kind,name]=id.split('#')[1].split(':')
+  return kind==='module'?'整个模块':(kind==='function'?'函数 ':'代码块 ')+name
+}
+
 function showTargets() {
   const {meta,file,selected}=state
-  $('#targets').innerHTML=choices(meta,file,$('#evaluator').value,selected)
-  if (meta.bound || meta.nativeSearch?.algorithmMode==='full') {
-    for (const el of $('#targets').querySelectorAll('input')) el.disabled=true
-    $('#selection').textContent=[...selected].join(' · ')
+  if (meta.bound || meta.nativeSearch) {
+    const here=[...selected].filter(id=>id.split('#')[0]===file)
+    $('#targets').textContent=here.length?'可修改 · '+here.map(targetLabel).join('、'):'只读'
+    $('#selection').innerHTML=[...selected].map(id=>
+      `<span>${h(id.split('#')[0])} · ${h(targetLabel(id))}</span>`
+    ).join('')
     return
   }
+  $('#targets').innerHTML=choices(meta,file,$('#evaluator').value,selected)
+  if (!selected.size) $('#scope-options').open=true
   $('#selection').innerHTML=[...selected].map(t=>
     `<button type="button" data-remove-target="${h(t)}" aria-label="移除 ${h(t)}"><span>${h(t)}</span>${icon('close')}</button>`
   ).join('') || '<small>从文件中勾选允许修改的代码</small>'
@@ -150,28 +158,58 @@ function syncVehicleRule(current) {
   return key
 }
 
+export function readGuards(meta,strict=false) {
+  if (meta.nativeSearch) {
+    const {guards,searchGuards={}}=meta.config
+    return {guards,searchGuards}
+  }
+  const guards=Object.create(null), searchGuards=Object.create(null)
+  const names=new Set()
+  for (const row of $('#guards').children) {
+    const name=row.querySelector('input').value.trim()
+    const search=row.querySelector('[data-guard-stage=search]').value
+    const test=row.querySelector('[data-guard-stage=test]').value
+    if (strict && (!name || names.has(name) || (!search&&!test))) {
+      $('#guard-settings').open=true
+      throw Error(!name || names.has(name)?'指标名不能为空或重复':'请为保护指标选择生效阶段')
+    }
+    if (!name) continue
+    names.add(name)
+    if (search) searchGuards[name]=search
+    if (test) guards[name]=test
+  }
+  return {guards,searchGuards}
+}
+
+export function datasetSummary(meta,current) {
+  const count=meta.nativeSearch?.developmentCount
+  const scale=Number.isInteger(count) && count>0 && current.development===meta.config.development
+    ?` · ${count} 个实例`:''
+  const test=current.test?'独立测试集 '+current.test+'（冻结最佳后复评）':'未设独立测试集'
+  return '开发集 '+(current.development||'待选择')+scale+'　'+test
+}
+
 function syncReview() {
   if (!state.meta) return
   const current=formConfig()
   syncVehicleRule(current)
-  if (!$('#intake-summary')) return
   current.targets=[...state.selected]
   const seconds=$('#seconds').value
   const summary=[
     seconds>0?'搜索总时限 '+seconds+' 秒':'搜索总时长不限',
     '调用上限 '+$('#limit').value+' 次',
   ]
-  current.guards=Object.create(null)
-  current.searchGuards=Object.create(null)
-  for(const row of $('#guards').children) {
-    const key=row.querySelector('input').value.trim()
-    if (!key) continue
-    const search=row.querySelector('[data-guard-stage=search]').value
-    const test=row.querySelector('[data-guard-stage=test]').value
-    if (search) current.searchGuards[key]=search
-    if (test) current.guards[key]=test
+  const meta=state.meta
+  Object.assign(current,readGuards(meta))
+  const rules=$('#business-guards')
+  const markup=businessGuards(current,meta)
+  if (rules.dataset.rendered!==markup) {
+    rules.innerHTML=markup
+    rules.dataset.rendered=markup
+    rules.hidden=!markup
   }
-  syncIntake(state.meta,current,summary.join(' · '))
+  $('#dataset-summary').textContent=datasetSummary(meta,current)
+  if ($('#intake-summary')) syncIntake(meta,current,summary.join(' · '))
 }
 
 function updateSelftestGate() {
@@ -220,6 +258,7 @@ function review(problem='') {
     if (key==='retry') return retry()
     if (['search','final','both'].includes(key)) return useIntent(key)
     if (key==='preflight') {
+      if (!state.selected.size) return focusReviewField('scope')
       const control=[$('#approve-deps'),$('#trusted')].find(el=>el&&!el.checked)??$('#plan')
       control.scrollIntoView({block:'center'})
       control.focus({preventScroll:true})
@@ -227,7 +266,10 @@ function review(problem='') {
     }
     if (key==='entry'||key==='evaluator') {
       const path=$('#'+key).value.split(':')[0]
-      if(path)viewFile(path)
+      if(path) {
+        viewFile(path)
+        if ($('#'+key).disabled) return focusReviewField('scope')
+      }
     }
     if (key==='assist') return $('#open-assistant').click()
     focusReviewField(key)
@@ -237,11 +279,27 @@ function review(problem='') {
 
 export function focusReviewField(key) {
   if (key==='direction' && $('#score-choice').hidden) key='score-rule'
+  if (key==='scope') {
+    if (state.meta && !state.selected.size && !$('#targets input')) {
+      const judge=$('#evaluator').value.split(':')[0]
+      const target=state.meta.targets.find(id=>id.split('#')[0]!==judge)
+      if (target) viewFile(target.split('#')[0])
+    }
+    const panel=$('#scope-options')
+    panel.open=true
+    const input=$('#targets input:not(:disabled)')??panel.querySelector('summary')
+    input.scrollIntoView({block:'center'})
+    input.focus({preventScroll:true})
+    return
+  }
   const el=key==='dependencies'?$('#approve-deps')??$('#dependencies'):document.getElementById(key)
-  if (!el || el.hidden) return
+  if (!el) return
+  if (el.readOnly && el.hidden) return focusReviewField('locked-'+key)
+  if (el.disabled && $('#source-fields').hidden) return focusReviewField('locked-sources')
+  if (el.hidden) return
   const disclosure=el.closest?.('details')
   if (disclosure) disclosure.open=true
-  if (el.id==='dependencies'||el.id==='score-rule') el.tabIndex=-1
+  if (el.id==='dependencies'||el.id==='score-rule'||el.id.startsWith('locked-')) el.tabIndex=-1
   el.scrollIntoView({block:'center'})
   el.focus({preventScroll:true})
 }
@@ -275,6 +333,7 @@ function setupChecks(meta) {
       (meta.nativeSearch?'使用已登记的隔离求解环境 ':'允许 uv 在独立环境中离线安装 ')+h(env.dependencies.join('、'))+'</label>'
   const data=meta.intake??{}
   const labels=(data.metrics??[]).map(metricName)
+  $('#observed').hidden=!!meta.nativeSearch
   $('#observed').innerHTML=(labels.length?'<small>观测指标 · '+h(labels.join('、'))+'</small>':'')+
     (data.constraints?'<details><summary>已识别的业务约束</summary><p>'+h(data.constraints)+'</p><small>推断依据 · '+h(meta.config.evaluator)+'</small></details>':'')
   const checks=data.examples?.length?{'rsi-checks.json':JSON.stringify(data.examples,null,1)}:meta.files
@@ -317,8 +376,18 @@ function setup(meta,{skipped,editing=false}={}) {
   for (const key of configFields) {
     const el=$('#'+key)
     if (el.tagName==='SELECT') el.disabled=meta.reused || meta.bound || !!meta.nativeSearch
-    else el.readOnly=!!meta.nativeSearch || (meta.bound && key!=='title')
+    else {
+      el.readOnly=!!meta.nativeSearch || (meta.bound && key!=='title')
+      const text=$('#locked-'+key)
+      text.hidden=!el.readOnly
+      text.textContent=el.readOnly?el.value:''
+      el.hidden=$('label[for="'+key+'"]').hidden=el.readOnly
+    }
   }
+  const fixed=$('#entry').disabled
+  $('#source-fields').hidden=fixed
+  $('#locked-sources').hidden=!fixed
+  $('#locked-sources').textContent=fixed?'求解入口 '+config.entry+' · 评测器 '+config.evaluator:''
   if (!Array.isArray(config.targets) || !config.guards || typeof config.guards!=='object' ||
       Array.isArray(config.guards)) throw Error('请检查 rsi.json 的 targets 和 guards')
   const searchGuards=Object.hasOwn(config,'searchGuards')?config.searchGuards:{}
@@ -328,13 +397,16 @@ function setup(meta,{skipped,editing=false}={}) {
   const mode=(guards,name)=>Object.hasOwn(guards,name)?guards[name]:''
   if ([...Object.values(config.guards),...Object.values(searchGuards)].some(value=>!['min','max'].includes(value)))
     throw Error('保护指标方向须为 min 或 max')
-  $('#guards').innerHTML=[...metricNames].map(name=>guard(name,mode(config.guards,name),mode(searchGuards,name))).join('')
-  const full=meta.nativeSearch?.algorithmMode==='full'
-  $('#guard-settings').open=!full && !!$('#guards').childElementCount
-  for (const control of $('#guard-settings').querySelectorAll('button,input,select')) control.disabled=full
-  $('#judge-tests').hidden=full
-  $('#scope > small').textContent=full?'已登记整模块权限，可新增算子、辅助函数或重写主循环。其他文件保持锁定。':
-    '选择不重叠的模块、函数或代码块，最多 16 处。未选代码保持不变。'
+  const native=!!meta.nativeSearch
+  $('#guards').innerHTML=native?'':[...metricNames].map(name=>guard(name,mode(config.guards,name),mode(searchGuards,name))).join('')
+  $('#guard-settings').open=false
+  $('#guard-settings').hidden=native
+  $('#judge-tests').hidden=native
+  $('#open-assistant').hidden=native || !!meta.reused
+  $('#review-import').hidden=false
+  $('#scope-options').open=false
+  $('#scope-options summary').textContent=native||meta.bound?'查看项目源码':'查看或修改范围'
+  $('#scope-options small').hidden=native||meta.bound
   guardCount()
   $('#paths').innerHTML=fileTree(files)
   $('#file-count').textContent=names.length+' 个文件'+(skipped?'，已跳过 '+skipped+' 项':'')
@@ -352,14 +424,22 @@ function setup(meta,{skipped,editing=false}={}) {
   updateDatasets()
   state.selected=new Set(initialTargets(meta,editing))
   const first=[...state.selected][0]?.split('#')[0] ?? $('#entry').value.split(':')[0]
-  viewFile(meta.assistant?'assistant_judge.py':first || names[0])
+  viewFile(meta.assistant?'assistant_judge.py':first || names.find(name=>name.endsWith('.py')) || '')
   protectJudge()
   $('#trusted').checked=false
   form.hidden=false
   $('#examples').hidden=true
-  const file=$('#paths [aria-pressed=true]')
-  $('#paths').scrollTop=Math.max(0,file.getBoundingClientRect().top-$('#paths').getBoundingClientRect().top-45)
+  if ($('#scope-options').open) revealFile()
 }
+
+function revealFile() {
+  const file=$('#paths [aria-pressed=true]')
+  if (file) $('#paths').scrollTop+=file.getBoundingClientRect().top-$('#paths').getBoundingClientRect().top-45
+}
+
+$('#scope-options').addEventListener('toggle',e=>{
+  if (e.target.open) revealFile()
+})
 
 async function inspect(id,items) {
   closeCopilot()
@@ -368,6 +448,7 @@ async function inspect(id,items) {
   state.localFiles=null
   $('#import-location').hidden=true
   $('#review-import').hidden=true
+  $('#open-assistant').hidden=false
   state.meta=null
   state.split=null
   state.last=null
@@ -393,8 +474,7 @@ async function inspect(id,items) {
     $('#examples').hidden=true
     return review()
   }
-  $('#review-import').hidden=false
-  review()
+  if (!meta.nativeSearch || meta.intake?.environment?.error) review()
   if (upload) {
     const label=new Option(upload.root,'',false,true)
     label.dataset.local=''
@@ -419,17 +499,11 @@ function configInput(assistant=false) {
   if (config.entry.split(':')[0]===config.evaluator.split(':')[0]) throw Error('求解入口和评测器须在不同文件中')
   if (config.development===config.test) throw Error('请选择与开发集不同的独立测试集')
   const targets=[...state.selected]
-  if ((!assistant && !targets.length) || targets.length>16) throw Error('请选择 1–16 个可进化范围')
-  const rows=Array.from($('#guards').children,el=>({
-    name:el.querySelector('input').value.trim(),
-    search:el.querySelector('[data-guard-stage="search"]').value,
-    test:el.querySelector('[data-guard-stage="test"]').value
-  }))
-  if (rows.some(row=>!row.name) || new Set(rows.map(row=>row.name)).size!==rows.length)
-    throw Error('指标名不能为空或重复')
-  if (rows.some(row=>!row.search&&!row.test)) throw Error('请为保护指标选择生效阶段')
-  const guards=Object.fromEntries(rows.filter(row=>row.test).map(row=>[row.name,row.test]))
-  const searchGuards=Object.fromEntries(rows.filter(row=>row.search).map(row=>[row.name,row.search]))
+  if ((!assistant && !targets.length) || targets.length>16) {
+    requestAnimationFrame(()=>focusReviewField('scope'))
+    throw Error('请选择 1–16 个可进化范围')
+  }
+  const {guards,searchGuards}=readGuards(state.meta,true)
   if (!state.meta.fixedSeconds && state.meta.config.solverSeconds!=null)
     config.solverSeconds=state.meta.config.solverSeconds
   return {...config,targets,guards,searchGuards}
@@ -505,7 +579,8 @@ async function plan() {
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
     throw Error(`评测器实际返回的主分方向为 ${result.baseline.direction}，与实验定义冲突`)
   if (!result.baseline.valid || !Number.isFinite(result.baseline.score)) throw Error('请检查基线评测结果')
-  state.plan={...request,...result,selftest:testReport()}
+  const originalStrategy=state.meta.reuse?.strategy??state.meta.nativeSearch?.strategy
+  state.plan={...request,...result,selftest:testReport(),originalStrategy}
   updateSelftestGate()
   state.last=remember(state.plan)
   closeCopilot()
@@ -532,7 +607,7 @@ async function start() {
 const availableRunStages=record=>record.status==='running'?[0,1,2]:[0,1,2,3]
 
 function displayStage(stage) {
-  if (stage===0 && state.record) void renderSource($('article [data-frozen-source]'),state.record.id)
+  if (stage===0 && state.record && !state.record.showcase) void renderSource($('article [data-frozen-source]'),state.record.id)
   state.stage=stage
   for (const section of $('article').querySelectorAll('[data-stage-content]')) {
     const shown=stage<2?String(stage):'run'
@@ -685,6 +760,7 @@ async function previewOverview() {
   const preview=await api('overview-preview',{id})
   if (!preview.prompt || !preview.token) throw Error('缺少技术总结发送预览，请先核对实验记录。')
   technicalPreview={id,token:preview.token}
+  $('#technical-provider').textContent=(preview.provider==='qoder'?'Qoder':'Codex')+' · '+preview.model
   $('#technical-prompt').textContent=preview.prompt
   technicalReview.showModal()
 }
@@ -820,11 +896,13 @@ form.addEventListener('change',({target})=>{
     } else state.selected.delete(target.value)
     showTargets()
     invalidateTests()
+    syncReview()
     Array.from($('#targets').querySelectorAll('input')).find(t=>t.value===target.value)?.focus({preventScroll:true})
   }
 })
 form.addEventListener('invalid',e=>{
-  if ($('#guards').contains(e.target)) $('#guard-settings').open=true
+  const panel=e.target.closest('details')
+  if (panel) panel.open=true
 },true)
 async function applyDraft(result,trial) {
   let ready=false
@@ -881,7 +959,7 @@ function acceptDefinition({description,goal,direction,targets}) {
 
 $('#review-import').addEventListener('click',()=>review())
 $('#open-assistant').addEventListener('click',()=>task(async()=>{
-  if (state.meta?.designerLocal) return review('为保护参考值，实验设计师仅在本机分析，不向模型发送内容。')
+  if (state.meta?.designerLocal) return review('为保护评测规则，实验设计师仅在本机分析，不向模型发送内容。')
   if (!state.meta || state.meta.reused || state.meta.nativeSearch?.algorithmMode==='full') return review()
   let input
   try { input=readDraft() } catch(e) { return review(e.message) }
@@ -926,7 +1004,7 @@ task(async()=>{
     label.dataset.local=''
     $('#source').add(label)
     label.selected=true
-    review()
+    if (!meta.nativeSearch) review()
   } else if (ticket) {
     const meta=await loadDraft(ticket)
     setup(meta,{editing:true})

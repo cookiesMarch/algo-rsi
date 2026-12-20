@@ -48,7 +48,9 @@ def fake_solve(case, source, *, vehicle_cap, deadline):
 def test_native_sampler_through_worker_and_mock_cli(tmp_path, monkeypatch, mode):
     parallel = mode == "parallel"
     if parallel:
-        monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "2")
+        monkeypatch.delenv("ALGO_RSI_CANDIDATE_WORKERS", raising=False)
+    else:
+        monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "1")
     files, cfg = gh_e._reference()
     placeholder = json.dumps([{"case": "NEVER_OPEN"}])
     files = files | {cfg["test"]: placeholder}
@@ -58,13 +60,23 @@ def test_native_sampler_through_worker_and_mock_cli(tmp_path, monkeypatch, mode)
     monkeypatch.setattr(gh_e_runner, "check_environment", lambda: None)
     monkeypatch.setattr(gh_e_runner, "solve", fake_solve)
     evaluator = tmp_path / "mock_evaluator.py"
-    evaluator.write_text("""from algo_rsi.projects import gh_b, gh_e_runner
+    evaluator.write_text(f"""from algo_rsi.projects import gh_b, gh_e_runner
 from algo_rsi.projects.worker import evaluate as real_evaluate
 from test_e_discovery import _cases_for_development, fake_solve
 
 def evaluate(program_path, *, directory):
     gh_b._cases = _cases_for_development
-    gh_e_runner.solve = fake_solve
+    if not {parallel}:
+        gh_e_runner.solve = fake_solve
+        return real_evaluate(program_path, directory=directory)
+    from threading import Barrier
+    from time import sleep
+    group = Barrier(6, timeout=3)
+    def synthetic_batch(*args, **kwargs):
+        group.wait()
+        sleep(.25)
+        return fake_solve(*args, **kwargs)
+    gh_e_runner.solve = synthetic_batch
     return real_evaluate(program_path, directory=directory)
 """)
     original = search.controller_for
@@ -176,6 +188,18 @@ for event in (
     assert (tmp_path / "P01").read_text() == plan["promptPreview"]
     if parallel:
         assert record["candidateWorkers"] == 2
+        assert record["study"]["workers"] == 6 and record["study"]["seconds"] == 5
+        assert record["solveSlots"] == 1
+        first, second = sorted(
+            (a["execution"], b["execution"]), key=lambda x: x["slotStart"]
+        )
+        assert (
+            second["waitStart"]
+            < first["solveEnd"]
+            <= first["slotEnd"]
+            <= second["slotStart"]
+        )
+        assert second["solveEnd"] - second["solveStart"] >= 0.25
         assert b["dispatchedAfter"] == 0
         assert "离线测试调整初始流程" not in (tmp_path / "P02").read_text()
     else:

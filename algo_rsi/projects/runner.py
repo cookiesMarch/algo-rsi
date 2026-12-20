@@ -278,6 +278,7 @@ def evaluate(
     solver_seconds: int = scope.SOLVE_LIMIT,
     dependency_site: Path | None = None,
     fixture_outputs: tuple | None = None,
+    solve_times: list[float] | None = None,
 ) -> dict:
     """Give the judge only the selected dataset and pristine Python modules.
 
@@ -336,14 +337,19 @@ def evaluate(
                     if calls > len(fixture_outputs):
                         raise ValueError("示例输出不足，评测器仍需调用 run(payload)")
                     return fixture_outputs[calls - 1]
-                return _execute(
-                    root / "solver",
-                    entry,
-                    payload,
-                    min(deadline, time.monotonic() + seconds),
-                    cpu_seconds=seconds if long_run else 2,
-                    dependency_site=dependency_site,
-                )
+                started = time.monotonic()
+                try:
+                    return _execute(
+                        root / "solver",
+                        entry,
+                        payload,
+                        min(deadline, started + seconds),
+                        cpu_seconds=seconds if long_run else 2,
+                        dependency_site=dependency_site,
+                    )
+                finally:
+                    if solve_times is not None:
+                        solve_times.extend((started, time.monotonic()))
 
             result = _execute(
                 root / "judge",

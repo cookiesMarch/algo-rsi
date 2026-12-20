@@ -61,6 +61,13 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
         '原始数据','独立测试集','评测器','可信基线的算子汇总','平台复核的候选求解时间',
         '候选算法自报的运行统计仅在本地展示'])
     check(planPage(base),['ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
+    for (const render of [planPage,confirmation]){
+      check(render({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
+      check(render({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
+    }
+    const rows=versions(record)
+    const execution={modelStart:0,modelEnd:1,waitStart:1.2,slotStart:3.2,solveStart:4,solveEnd:9}
+    check(outcome(record,rows,{...rows[1],execution},{}),['提案 1.000 秒','等待求解 2.000 秒','批量求解与校验 5.000 秒'])
     const old=studySummary({...base,study:{...study,algorithmMode:null}})
     assert.match(old,/实验 C/)
     assert.doesNotMatch(old,/只验证时间窗变化/)

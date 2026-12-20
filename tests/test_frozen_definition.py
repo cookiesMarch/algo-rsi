@@ -28,11 +28,14 @@ def test_frozen_definition():
           assert.ok(html.includes(text),text)
         }
         assert.doesNotMatch(html,/secret|<unsafe>|广泛探索|200 秒/)
-        const current=frozenDefinition({...record,qualityContext:{...qualityContext,version:4},
+        const current=frozenDefinition({...record,candidateWorkers:2,solveSlots:2,qualityContext:{...qualityContext,version:4},
           baseline:{...baseline,score:0.26,metrics:{...metrics,signedGapPct:74}},
           config:{...config,direction:'max',description:'',environment:{
             solverSeconds:200,threads:1,dependencies:['numpy==2.5.5']}}})
         assert.match(current,/200 秒/)
+        assert.match(current,/提案并发上限<\/dt><dd>2/)
+        assert.match(current,/同时求解的候选上限<\/dt><dd>2/)
+        assert.doesNotMatch(html,/同时求解的候选上限/)
         assert.match(current,/广泛探索/)
         assert.match(current,/numpy==2.5.5/)
         assert.match(current,/主分<\/dt><dd>半径总和 · 越高越好/)

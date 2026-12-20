@@ -107,11 +107,15 @@ async def run(left: Channel, right: Channel) -> tuple[BaseException | None, ...]
         trials[0].folder.resolve() != trials[1].folder.resolve(),
         "两条通道必须使用独立实验目录",
     )
+    check(
+        trials[0].record["mode"] == trials[1].record["mode"],
+        "同一流水线不能混用模型供应商",
+    )
     for trial in trials:
         record = trial.record
         check(
             not trial.replay
-            and record["mode"] == "codex"
+            and record["mode"] in ("codex", "qoder")
             and "modelPolicy" in record
             and record["status"] == "running"
             and not record["events"]

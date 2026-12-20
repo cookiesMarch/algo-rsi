@@ -17,13 +17,12 @@ from algo_rsi.experiment.records import save as atomic_save
 from . import runtime
 from .audit import (
     ARCHIVE,
-    MESSAGES,
-    SEARCH_MESSAGES,
     STOP_MESSAGES,
     commit,
     create,
     difference,
     load,
+    messages_for,
     persist_detail,
     report,
     save,
@@ -124,6 +123,7 @@ class Uploads:
         summary = {
             "id": item["id"],
             "createdAt": item["createdAt"],
+            "mode": item.get("mode", "codex"),
             "status": item["status"],
             "goal": item["inputs"]["goal"],
             "revision": revision,
@@ -231,6 +231,7 @@ class Uploads:
             view = definition.upload_contract(item["inputs"])
             return dict(
                 experiment=view,
+                provider=item["mode"],
                 userRules=bool(view["checker"]),
                 ticket=ticket,
                 holdoutReuse=reuse,
@@ -277,7 +278,7 @@ class Uploads:
                 raise self.problem(409, "请再次确认本次模型调用上限")
             expected["confirmLimit"] = inputs["limit"]
         if body.get("consent") is not True or body != expected:
-            raise self.problem(409, "请核对方案并授权本次 Codex 提案")
+            raise self.problem(409, "请核对方案并授权本次模型提案")
         key = item["id"]
         folder = self.root / key
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -300,7 +301,7 @@ class Uploads:
     def _execute(self, folder, item):
         inputs = item["inputs"]
         search = inputs.get("policy") == SEARCH_POLICY
-        messages = SEARCH_MESSAGES if search else MESSAGES
+        messages = messages_for(item["mode"], search)
         sources = {"P00": inputs["algorithm"]}
         refs = {}
 

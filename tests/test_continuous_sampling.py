@@ -9,7 +9,15 @@ from algo_rsi.custom.continuous import ContinuousSearch, _sampling_weights
 from algo_rsi.custom.strategy import PRESETS
 
 
-def _search(mode="adaptive", *, score=0, direction="max", **settings):
+def _search(
+    mode="adaptive",
+    *,
+    score=0,
+    direction="max",
+    asynchronous=False,
+    exchange=False,
+    **settings,
+):
     return ContinuousSearch(
         PRESETS["standard"]
         | {
@@ -26,6 +34,8 @@ def _search(mode="adaptive", *, score=0, direction="max", **settings):
         "def solve(x): return x",
         score,
         direction,
+        asynchronous=asynchronous,
+        exchange=exchange,
     )
 
 
@@ -157,5 +167,109 @@ def test_weighted_sampling_records_projection_with_unmodified_returned_scores():
         db.select(2)
         assert db.selection() == ("P01", ["P01"])
         assert db.lineage()["selectionEvidence"]["weightTransform"] == "positive-rank"
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("exchange", [False, True])
+def test_exchange_uses_only_the_population_visible_when_sampled(exchange):
+    db = _search(
+        asynchronous=True,
+        exchange=exchange,
+        migrationRate=0,
+        exploration=100,
+        exploitation=0,
+    )
+    try:
+        first = db.sample_from_island(0)
+        second = db.sample_from_island(1)
+        db.select(2)
+        db.apply(2, "def solve(x): return x + 2", {"valid": True, "score": 2})
+        db.committed(2)
+        third = db.sample_from_island(0, 1)
+        assert third[0] == first[0]
+        assert [p.id for p in third[1]] == (["P02"] if exchange else [])
+        db.select(1)
+        db.apply(1, "def solve(x): return x - 1", {"valid": False, "score": 100})
+        db.committed(1)
+        db.select(3)
+        evidence = db.lineage()["selectionEvidence"]
+        assert evidence["sampledAfter"] == 1
+        assert evidence["sampledIds"] == (["P02"] if exchange else [])
+        if exchange:
+            assert evidence["exchangeReference"] == "P02"
+            assert evidence["branch"] == "P03"
+        else:
+            assert "exchangeReference" not in evidence
+        assert first[1] == second[1] == []
+        assert "P01" not in db.programs
+        assert db.sample_from_island(0, 0)[1] == []
+    finally:
+        db.close()
+
+
+def test_exchange_skips_migrant_ancestry_across_an_evicted_parent():
+    db = _search(exchange=True, archive=5, exploration=100, exploitation=0)
+    try:
+        for attempt, (source, parent, score) in enumerate(
+            [
+                ("return x + 1", "P00", 9),
+                ("return x * 2", "P01", 5),
+                ("return x * x + 3", "P02", 10),
+                ("return abs(x) or 4", "P00", 2),
+            ],
+            1,
+        ):
+            db.add(
+                Program(
+                    id="candidate",
+                    code=f"def solve(x): {source}",
+                    parent_id=parent,
+                    metrics={"valid": True, "combined_score": score},
+                ),
+                attempt,
+                0,
+            )
+        # Only the copy of P03 lives on the sampled island. Its P01 ancestor
+        # remains in the ranked archive, but intermediate P02 has been evicted.
+        db._migrate_one("P03", 1)
+        db.archive.discard("P02")
+        db.islands[0].discard("P02")
+        db.island_feature_maps[0] = {
+            cell: key for cell, key in db.island_feature_maps[0].items() if key != "P02"
+        }
+        db._remove_program_if_orphaned("P02")
+        assert "P02" not in db.programs
+        db.sample_from_island(0)
+        parent, refs = db.sample_from_island(1, 1)
+        assert parent.id == "P03:1"
+        assert [program.id for program in refs] == ["P04"]
+        db.select(1)
+        db.select(2)
+        assert db.lineage()["selectionEvidence"]["exchangeReference"] == "P04"
+        assert db.lineage()["selectionEvidence"]["branch"] == "P01"
+    finally:
+        db.close()
+
+
+def test_exchange_leaves_a_better_descendant_to_native_sampling():
+    from algo_rsi.custom.continuous import _exchange_reference
+
+    db = _search(exchange=True, archive=5)
+    try:
+        for i, parent in enumerate(("P00", "P01", "P00"), 1):
+            db.add(
+                Program(
+                    id="child",
+                    code=f"def solve(x): return x + {i}",
+                    parent_id=parent,
+                    metrics={"valid": True, "combined_score": 10 if i == 2 else i},
+                ),
+                i,
+                0,
+            )
+        assert db.best_program_id == "P02"
+        other = _exchange_reference(db, db.programs["P01"], 0, db._branches)
+        assert other.id == "P03"
     finally:
         db.close()

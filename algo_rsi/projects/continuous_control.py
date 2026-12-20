@@ -64,6 +64,30 @@ def _request(trial, i):
     return view, (previous, files, start, prompt)
 
 
+def _execution(receipt, elapsed, *, expired, valid):
+    """Host monotonic timestamps, relative to the shared search origin."""
+    trace = receipt.get("execution")
+    check(isinstance(trace, dict))
+    keys = ["modelStart", "modelEnd"]
+    if "slotStart" in trace:
+        check(receipt["status"] == "ok")
+        keys.extend(("waitStart", "slotStart"))
+        if "solveStart" in trace:
+            keys.extend(("solveStart", "solveEnd"))
+        else:
+            check(not valid)
+        keys.append("slotEnd")
+    else:
+        check(expired or receipt["status"] != "ok")
+    check(trace.keys() == set(keys))
+    lower = 0
+    for key in keys:
+        check_elapsed(trace[key], lower)
+        lower = trace[key]
+    check(elapsed >= lower)
+    return trace
+
+
 class Journal:
     def __init__(self, trial):
         self.trial = trial
@@ -85,6 +109,13 @@ class Journal:
         if expired and trial.reason(self.db.completed, trial.elapsed) == "target":
             event.update(
                 verdict="superseded", reason="另一候选已达标，保留在途回执，不参与选优"
+            )
+        if "solveSlots" in self.record and receipt is not None:
+            event["execution"] = _execution(
+                receipt,
+                elapsed,
+                expired=expired,
+                valid=bool(measured and measured["valid"]),
             )
         self.db.committed(i)
         event.update(commitOrder=self.db.completed, elapsed=elapsed)
@@ -223,9 +254,13 @@ class NativeJournal(Journal):
             remaining = self.deadline - monotonic()
             if self.trial.native and remaining <= worker.NATIVE_RESERVE + 1:
                 return
-            if environment.long_task(
-                self.trial.cfg
-            ) and remaining < environment.TURN_SECONDS * (pending + 1):
+            # Each free numeric worker has its own solve slot. A legacy
+            # single slot must still reserve time for the previous solve.
+            waves = pending // self.record.get("solveSlots", 1) + 1
+            if (
+                environment.long_task(self.trial.cfg)
+                and remaining < environment.TURN_SECONDS * waves
+            ):
                 return
         view, turn = _request(self.trial, i)
         previous, _, start, prompt = turn
@@ -446,3 +481,12 @@ def replay(trial, requested):
         check(digest(rebuilt) == digest(event))
         sample(db.island_for(i))
     check(not journal.active and submitted == len(rows))
+    if "solveSlots" in record:
+        spans = sorted(
+            (trace["slotStart"], trace["slotEnd"])
+            for row in rows
+            if "slotStart" in (trace := row.get("execution", {}))
+        )
+        ends = sorted(end for _, end in spans)
+        for end, (start, _) in zip(ends, spans[record["solveSlots"] :]):
+            check(end <= start, "求解并发超过冻结的资源上限")

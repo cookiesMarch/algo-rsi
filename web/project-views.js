@@ -181,7 +181,7 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
   const visibleReason=!live && singleDataset(record)?reason.replace(/未提供独立测试集[。.]?$/,'').trim():reason
   return `<div class="agentHead"><strong>${h(statuses[record.status]??record.status)}</strong>
     ${live ? record.frozen?'':button('stop',stop?'已请求停止':'停止实验',stop,'link') :
-      record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verifyLabel,!!verified||!available,'link')}</div>
+      record.showcase?'公开回放':record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verifyLabel,!!verified||!available,'link')}</div>
     <div class="ledger run-summary">
       <dl class="run-facts">
         ${live?counters:''}
@@ -189,7 +189,7 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
       </dl>
       ${live?record.frozen?`<p class="run-reason">正在复评 ${h(record.frozen)}</p>`:stop?'<p class="run-reason">正在停止</p>':'':
         visibleReason || !reason?`<p class="run-reason">${h(visibleReason || '未保存停止原因。')}</p>`:''}
-      ${!available?'<p>本机缺少 macOS sandbox-exec，无法复算。</p>':''}
+      ${record.showcase?'<p>可下载算法源码与保存结果。公开版省略输入和模型回执，不支持完整复算。</p>':!available?'<p>本机缺少 macOS sandbox-exec，无法复算。</p>':''}
       <details class="run-extra"><summary>预算与运行记录</summary>
         ${live?'':`<dl class="run-facts">${counters}</dl>`}
         ${strategy?searchSettings({...record,limit,strategy:{iterations:'—',islands:'—',archive:'—',...strategy}}):''}
@@ -231,6 +231,15 @@ function phaseNote(record,row) {
   return `<p class="detail-copy">搜索阶段　${phases[phase]}${basis}${estimate}</p>`
 }
 
+function executionNote(trace,study) {
+  if (!trace) return ''
+  const duration=(a,b)=>(b-a).toFixed(3)+' 秒'
+  const parts=['提案 '+duration(trace.modelStart,trace.modelEnd)]
+  if (trace.slotStart!=null) parts.push('等待求解 '+duration(trace.waitStart,trace.slotStart))
+  if (trace.solveStart!=null) parts.push((study?'批量求解与校验 ':'求解 ')+duration(trace.solveStart,trace.solveEnd))
+  return `<p class="detail-copy">${h(parts.join(' · '))}</p>`
+}
+
 export function outcome(record,rows,row,version,studyState={}) {
   const {best}=record
   const winner=rows.find(r=>r.id===best), parent=rows.find(r=>r.id===row.parent)
@@ -262,6 +271,7 @@ export function outcome(record,rows,row,version,studyState={}) {
       ${canDownload?zip(record,row.id,'下载版本'):''}</div>
     ${versionSolution(record,row)}
     ${phaseNote(record,row)}
+    ${executionNote(row.execution,record.study)}
     ${full||record.strategy?.qualitySearch&&row.parent?researchDetail(record,row,version):row.hypothesis?`<p>提案思路　${h(row.hypothesis)}</p>`:''}
     ${!record.study&&row.evaluation?.searchGuard?`<p class="warn">搜索硬约束未通过，实测主分 ${number(row.evaluation.searchGuard.observedScore)} 不参与选优。</p>`:''}
     ${reason&&(!record.study||reason!==row.evaluation?.artifacts?.stages?.at(-1)?.reason)?`<p class="detail-copy">${h(reason)}</p>`:''}

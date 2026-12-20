@@ -206,7 +206,7 @@ export function technicalOverview(record,rows,scoreLabel) {
   }
   const direction=record.config?.direction
   const winner=chain.at(-1)
-  const cards=status==='ready'?report.stages:localStages(report.stages,chain,direction)
+  const cards=record.showcase||status==='ready'?report.stages:localStages(report.stages,chain,direction)
   const stages=cards.map(stage=>{
     const diffs=stage.versions.map(id=>{
       const row=index.get(id)
@@ -268,7 +268,7 @@ export function technicalOverview(record,rows,scoreLabel) {
   const recommendations=report.recommendations.map(item=>`<li><h3>${h(item.title)}</h3>
     <p>${h(item.mechanism)}</p><p class="technical-tradeoff">${h(item.basis)} ${item.versions.filter(id=>index.has(id)).map(cite).join('、')}</p>
     <p><b>验证方法</b>　${h(item.validation)}</p></li>`).join('')
-  const source=status==='ready'?'AI 技术总结 · 版本与得分取自实验记录':
+  const source=record.showcase?'公开回放 · 依据代码差异与实测记录整理':status==='ready'?'AI 技术总结 · 版本与得分取自实验记录':
     status==='pending'?'本地事实概述 · AI 技术总结生成中':
     status==='failed'?'本地事实概述 · 本次 AI 技术总结未完成':'本地事实概述'
   return `<div class="technical-overview stories">
@@ -315,7 +315,8 @@ export function researchDetail(record,row,version) {
   ].filter(Boolean).join(' · ')
   const arm=Object.hasOwn(arms,evidence?.arm)?arms[evidence.arm]:''
   const prompt=version?.receipt?.prompt
-  const referenceRole=ref=>ref.role==='behavior'&&record.strategy?.qualitySearch?
+  const referenceRole=ref=>evidence?.exchangeReference===ref.id?'跨分支补充参考':
+    ref.role==='behavior'&&record.strategy?.qualitySearch?
     (full?'结构与行为参考':'结构差异参考'):roles[ref.role]
   const role=ref=>[referenceRole(ref),ref.island!=null?'岛 '+ref.island:''].filter(Boolean).join(' · ')
   const omitted=refs.flatMap(ref=>{

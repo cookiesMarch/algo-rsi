@@ -1,4 +1,4 @@
-import {h} from './ui.js'
+import {businessGuards,h,metricLabels as labels,metricName} from './ui.js'
 import {showIntake} from './assistant.js'
 
 const action=(key,text,cls='secondary')=>`<button type="button" class="${cls}" data-intake="${h(key)}">${h(text)}</button>`
@@ -34,8 +34,7 @@ export function reportIssue(message,files,retry) {
     <a class="secondary" href="/api/projects/template" download="rsi-starter.zip">下载模板</a></section>`,retry)
 }
 
-const labels={vehicles:'车次',distance:'路程',waiting:'等待',cost:'成本',time:'时间'}
-export const metricName=k=>Object.hasOwn(labels,k)?labels[k]+' ('+k+')':k
+export {metricName}
 
 function rulesEditor(metrics) {
   if(!metrics.length)return ''
@@ -82,21 +81,6 @@ const clip=(value,limit=160)=>{
   return text.length>limit?text.slice(0,limit)+'…':text
 }
 const code=value=>`<code>${h(value)}</code>`
-const limitText={min:'不增加',max:'不减少'}
-const protection=(guards,searchGuards)=>{
-  const search=[],test=[],both=[]
-  for (const key of new Set([...Object.keys(searchGuards),...Object.keys(guards)])) {
-    const mode=searchGuards[key]
-    if (mode && mode===guards[key]) both.push(metricName(key)+limitText[mode])
-    else {
-      if (mode) search.push(metricName(key)+limitText[mode])
-      if (guards[key]) test.push(metricName(key)+limitText[guards[key]])
-    }
-  }
-  return [[both,'搜索与独立复评'],[search,'仅搜索'],[test,'仅独立复评']]
-    .filter(([items])=>items.length).map(([items,stage])=>stage+' '+items.join('、')).join('；')
-}
-
 const scoreLabel={min:'越低越好',max:'越高越好'}
 
 // Direction applies to the evaluator's score, never to a metric named in the goal.
@@ -117,7 +101,7 @@ export function scoreRule(meta,evaluator) {
   return {value,message:`${detected?'评测器':'项目配置'}主分${scoreLabel[value]}，预检时核对。`}
 }
 
-export function intakeSummary(meta,current,budget='') {
+export function intakeSummary(meta,current,budget='',rulesVisible=false) {
   const data=meta.intake??{}
   const {facts=[],configured=[]}=data
   const inferred=meta.inspectionConfig??meta.config
@@ -143,9 +127,6 @@ export function intakeSummary(meta,current,budget='') {
   const direction=current.direction==='min'?'越低越好':current.direction==='max'?'越高越好':'待确认方向'
   const expression=evidenceIsCurrent?facts.find(f=>f.kind==='fact'&&f.text.startsWith('评分表达式 · '))?.text.split(' · ').slice(1).join(' · '):''
   const constraints=evidenceIsCurrent?data.constraints:null
-  const tripCaps=full&&Object.keys(current.searchGuards??{}).some(key=>
-    /^vehicles\d*$/.test(key)&&current.searchGuards[key]==='min'&&current.guards?.[key]==='min')
-  const protectedMetrics=protection(current.guards??{},current.searchGuards??{})
   const origin=(key,value)=>{
     const name=key==='scope'?'targets':key
     return !isOriginal(key)?'当前表单':configured.includes(name)?'rsi.json':value?'本地推断':'待填写'
@@ -173,19 +154,18 @@ export function intakeSummary(meta,current,budget='') {
       '<p>还需要定义评分和无效解的判定，然后生成可核对的评测器。</p>'}
     ${constraints?`<p>从现有评测代码识别到的约束待试跑确认。${h(clip(constraints))}</p>`:''}
     ${full&&!constraints&&current.description?`<p>${h(clip(current.description,124))}</p>`:''}
-    ${full?`<p>沿用登记的评分、硬约束和修改范围。${tripCaps?'搜索与独立复评均要求逐例车次不超过各自原始基线。':''}</p>`:
-      protectedMetrics?`<p>${h(clip(protectedMetrics))}。</p>`:''}
+    ${full?'<p>沿用登记的评分、硬约束和修改范围。</p>':''}
     ${pending.length?`<div class="intake-decisions"><h4>先确认</h4><ul>
       ${pending.map(key=>`<li>${h(questions[key])}${!['evaluator','constraints'].includes(key)&&issues.get(key)?
         `<small>${h(issues.get(key))}</small>`:''}</li>`).join('')}</ul></div>`:''}
     ${budget?`<p>${h(budget)}</p>`:''}
     ${primary}
     ${!locked&&needsRules&&canDesign&&hasJudgeCandidate?action('evaluator','选择已有评测器','link'):''}
+    ${rulesVisible?'':businessGuards(current,meta)}
     <details id="intake-evidence"><summary>识别依据与当前配置</summary>
       <div class="intake-fields">${detailsRows}
         <div>运行环境<div>${h(pins.length?'uv · '+pins.join('、'):'Python 3.12 · 标准库与项目模块')}</div></div>
       </div>
-      ${protectedMetrics?`<p>${h(protectedMetrics)}。</p>`:''}
       ${issues.size&&!locked?`<ul>${[...issues].map(([key,msg])=>msg&&`<li>${action(key,titles[key]??key,'link')} · ${h(msg)}</li>`).filter(Boolean).join('')}</ul>`:''}
       ${facts.length?`<details><summary>导入时的静态分析</summary>${facts.map(f=>
         `<p>${h(f.text)} <small>${h(f.kind==='inference'?'推断':'来源')} · ${h(f.source)}</small></p>`).join('')}</details>`:''}
@@ -196,7 +176,7 @@ export function intakeSummary(meta,current,budget='') {
 export function syncIntake(meta,current,budget) {
   const node=document.getElementById('intake-summary')
   if (!node||!meta) return
-  const markup=intakeSummary(meta,current,budget)
+  const markup=intakeSummary(meta,current,budget,document.getElementById('business-guards')?.hidden===false)
   if (markup===node.dataset.rendered) return
   const states=[...node.querySelectorAll('details')].map(details=>details.open)
   node.innerHTML=markup

@@ -26,7 +26,8 @@ export function projectRecord(run) {
   if (isBundled && run.id===bundled.gh400 && run.mode==='codex') return {
     title:'PyVRP · GH400 R1_4_1', source:'限时求解 · 真实 Codex'
   }
-  const source=run.mode==='offline'?'离线回放':run.mode==='codex'?'Codex':'本地项目'
+  const source=run.mode==='offline'?'离线回放':run.mode==='codex'?'Codex':run.mode==='qoder'?'Qoder':'本地项目'
+  if (run.featuredRank) return {title:run.title,source:source+(run.showcase?' · 公开回放':' · 本机记录'),feature:true}
   return {title:run.title,source,archive:isBundled && run.id===bundled.oldVrp}
 }
 

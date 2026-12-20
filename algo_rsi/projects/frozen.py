@@ -11,9 +11,12 @@ from . import generated, gh_study, history, intake, recheck, scope, timed
 # The original demo judge reports distance from a reference as its primary
 # score. Editing the problem text cannot make that score blind.
 _LOCAL_ONLY = {"cd3ec475609b5b2cb2c5b8193bca957e235203a013d1f9070d5a5919538129d7"}
-# The current blind judge keeps the reference only in local diagnostics.
-# Its source and baseline metrics must also stay out of the design assistant.
-_BLIND = {"9a2c3a7fc77181f62af8df6b09b5432ec6783a5e987200cd100324a74dd10abb"}
+# Protect registered benchmark rules in the design assistant, where a user
+# can otherwise approve explicitly selected read-only source for sending.
+_DESIGNER_PROTECTED = {
+    "9a2c3a7fc77181f62af8df6b09b5432ec6783a5e987200cd100324a74dd10abb",  # Circle
+    "cdff4c6015f78634fe1418b876cc3bebb379bf98e8e68db66404b5077ee803f1",  # GH1000
+}
 _REFERENCE = re.compile(
     r"\b(?:bks|gap|packomania)\b|已知(?:最佳|参考值)|参考(?:解|值)\s*[:=：]",
     re.IGNORECASE,
@@ -136,7 +139,7 @@ def validate(meta, files, body):
 def designer_local(files):
     # A previously selected judge can still be in read-only sources after
     # changing the evaluator, so cover each Python file in the submitted tree.
-    protected = _LOCAL_ONLY | _BLIND
+    protected = _LOCAL_ONLY | _DESIGNER_PROTECTED
     return any(
         sha256(text.encode()).hexdigest() in protected
         for name, text in files.items()

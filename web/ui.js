@@ -43,3 +43,69 @@ export function delta(current, prior) {
 export function change(metrics, before, after) {
   return metrics.map(m => m.label + ' ' + delta(after?.[m.key], before?.[m.key])).join('，')
 }
+
+export const metricLabels={vehicles:'车次',distance:'路程',waiting:'等待',cost:'成本',time:'时间'}
+export const metricName=k=>Object.hasOwn(metricLabels,k)?metricLabels[k]+' ('+k+')':k
+
+// Only the inspector can establish a per-instance mapping. A suffix is not evidence.
+export function guardGroups(config,meta={}) {
+  const original=meta.inspectionConfig?.evaluator??meta.config?.evaluator
+  const defs=original && config.evaluator!==original?{}:meta.guardDefinitions??{}
+  const search=config.searchGuards??{}, test=config.guards??{}
+  const groups=new Map()
+  for(const key of new Set([...Object.keys(search),...Object.keys(test)])) {
+    const def=Object.hasOwn(defs,key)?defs[key]:null
+    const instance=def?.scope==='instance' && def.label && def.group && Number.isSafeInteger(def.index) &&
+      Number.isSafeInteger(def.count) && def.index>0 && def.index<=def.count
+    const mapped=!!(def?.label && def.group && (instance || def.scope==='metric'))
+    const label=mapped?def.label:metricName(key)
+    const scope=mapped?def.scope:'unknown'
+    const group=mapped?def.group:key
+    const count=instance?def.count:null
+    const a=Object.hasOwn(search,key)?search[key]:null
+    const b=Object.hasOwn(test,key)?test[key]:null
+    const phases=config.test && a===b?[['both',a]]:[['search',a],[config.test?'test':'inactive',b]]
+    for(const [stage,direction] of phases) {
+      if (!direction) continue
+      // Both stages compare with the original algorithm on their own dataset.
+      const id=JSON.stringify([scope,group,label,count,stage,direction,instance?null:key])
+      if (!groups.has(id)) groups.set(id,{scope,group,label,count,stage,direction,items:[]})
+      groups.get(id).items.push({key,index:instance?def.index:null,source:mapped?def.source:''})
+    }
+  }
+  return [...groups.values()]
+}
+
+const stages={both:'搜索与独立复评',search:'仅搜索',test:'仅独立复评',inactive:'未选择独立测试集，复评保护未生效'}
+const limit=mode=>mode==='min'?'不增加':mode==='max'?'不减少':'方向待确认'
+
+function guardText({scope,label,count,stage,direction,items}) {
+  if (scope==='unknown') return stages[stage]+' '+label+(label===items[0].key?' ':'')+limit(direction)
+  const byCase=scope==='instance'
+  const numbers=items.map(row=>row.index).sort((a,b)=>a-b)
+  const all=byCase && numbers.length===count && numbers.every((n,i)=>n===i+1)
+  const subject=all?'逐例':byCase?'实例 '+numbers.join('、')+' 的':''
+  const rule=direction==='min'?'不得超过原始算法':direction==='max'?'不得低于原始算法':'方向待确认'
+  const prefix=stage==='both'?stages.both+'均要求':stage==='inactive'?stages.inactive+'，':stages[stage]+'生效，'
+  return prefix+subject+label+rule+(all?'（共 '+count+' 例）':'')
+}
+
+export function businessGuards(config,meta) {
+  const groups=guardGroups(config,meta)
+  if (!groups.length) return ''
+  const has=stage=>groups.some(g=>g.stage===stage)
+  const search=has('search')||has('both'), test=has('test')||has('both')
+  const note=search&&test?'搜索对比开发集原版，独立复评对比独立测试集原版。':
+    test?'搜索阶段不限制这些指标，复评对比独立测试集原版。':
+    search?'搜索对比开发集原版。':''
+  const pending=[...new Set(groups.filter(g=>g.scope==='unknown').map(g=>g.items[0].key))]
+  const lines=groups.flatMap(g=>g.items.map(item=>{
+    const name=g.scope==='unknown'?'业务名待确认':h(g.label)
+    const instance=item.index?' · 实例 '+item.index:''
+    const source=item.source?' · '+h(item.source):''
+    return `<li><code>${h(item.key)}</code> · ${name}${instance} · ${stages[g.stage]} · ${limit(g.direction)} (${h(g.direction)})${source}</li>`
+  }))
+  return '<p>'+h(groups.map(guardText).join('；'))+'。'+note+
+    (pending.length?(pending.length===groups.length?'业务名称待确认。':'业务名称待确认 · '+h(pending.join('、'))+'。'):'')+'</p>'+
+    '<details><summary>保护指标映射</summary><ul>'+lines.join('')+'</ul></details>'
+}

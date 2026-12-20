@@ -63,6 +63,13 @@ STOP_MESSAGES = {
 }
 
 
+def messages_for(mode, search=True):
+    messages = SEARCH_MESSAGES if search else MESSAGES
+    if mode == "qoder":
+        return {k: v.replace("Codex", "Qoder") for k, v in messages.items()}
+    return messages
+
+
 def check(ok):
     if not ok:
         raise ValueError("实验包与原始输入或实测结果不一致")
@@ -161,7 +168,7 @@ def create(inputs, key, *, replay_record=None, contextual=False):
         "baseline": baseline,
         "count": len(cases),
         "datasetSha256": digest(cases),
-        "mode": "codex",
+        "mode": routing.provider_of(models.get("modelPolicy", {})),
         **models,
         "rules": digest(runtime.RULES if policy else runtime.LEGACY_RULES),
     }
@@ -432,7 +439,14 @@ def verify(folder):
             )
         else:
             check("requestedModel" not in start and "requestedModel" not in event)
-        check(matches_model(receipt, expected_model, strict="modelPolicy" in original))
+        check(
+            matches_model(
+                receipt,
+                expected_model,
+                strict="modelPolicy" in original,
+                provider=original["mode"],
+            )
+        )
         prompt = engine.build_prompt(
             description=inputs["description"],
             goal=inputs["goal"],
@@ -505,7 +519,7 @@ def verify(folder):
             check(
                 best == replay_best
                 and event.get("elites") == elites
-                and event.get("reason") == SEARCH_MESSAGES[verdict]
+                and event.get("reason") == messages_for(original["mode"])[verdict]
             )
         feedback.append(engine.feedback_for(event, parent_score))
         if replay is not None:

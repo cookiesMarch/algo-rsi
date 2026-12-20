@@ -1,4 +1,4 @@
-"""One explicit user-approved Codex message per turn. Drafts stay in memory."""
+"""One explicit user-approved provider message per turn. Drafts stay in memory."""
 
 import csv
 import json
@@ -9,8 +9,7 @@ from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
-from algo_rsi.agent import provider
-from algo_rsi.custom.engine import CODEX_MODEL
+from algo_rsi.agent import provider, settings
 from algo_rsi.definition import Draft
 from algo_rsi.projects import frozen, generated, scope, selftest, task
 from algo_rsi.projects.scope import check
@@ -154,7 +153,9 @@ class Assistant:
             if self.app.closing:
                 raise self.problem(503, "工作台正在关闭")
             if path == "prepare":
-                return self.prepare(body)
+                result = self.prepare(body)
+                self.selection = None
+                return result
             check(
                 self.session and monotonic() < self.expires,
                 "助手草稿已过期，请重新打开",
@@ -233,7 +234,7 @@ class Assistant:
         files = scope.tree(body["files"])
         check(
             not frozen.designer_local(files),
-            "该项目的评测器和基线含受保护的参考值，仅支持本地理解。",
+            "该项目包含受保护的评测规则，仅支持本地理解。",
         )
         if body.get("unified") is True:
             draft = Draft.prepare(body)
@@ -458,16 +459,28 @@ class Assistant:
             ]
         )
         check(self.calls < 12, "此会话已达到 12 次请求上限，失败也计次")
-        if design:
+        # Bind the first approved exchange to a single provider for the
+        # conversation. Changing the global default cannot transfer history.
+        if self.selection is None:
+            self.selection = settings.current()
+        selected = self.selection
+        if selected.provider == "qoder" and not self.unified:
+            raise ValueError("使用 Qoder 前请通过带发送预览的实验设计师确认")
+        if design or selected.provider == "qoder":
             digest = sha256(payload.encode()).hexdigest()
             if preview:
                 self.preview_digest = digest
             else:
                 check(self.preview_digest == digest, "内容已变化，请重新核对发送预览")
                 self.preview_digest = None
-                self.design = True
+                if design:
+                    self.design = True
         if preview:
-            return {"payload": data}
+            return {
+                "payload": data,
+                "provider": selected.provider,
+                "model": selected.model,
+            }
         self.calls += 1
         instructions = PROMPT
         if self.unified:
@@ -476,7 +489,9 @@ Use any existing checks that are visible in the approved material. Ask only abou
         if design:
             instructions += DESIGN_PROMPT
         prompt = instructions + "\n" + payload
-        receipt = provider.codex(CODEX_MODEL).request(
+        receipt = settings.client(
+            selected.provider, selected.model, codex=provider.codex
+        ).request(
             prompt,
             lambda text: _decode(
                 text,
@@ -491,7 +506,7 @@ Use any existing checks that are visible in the approved material. Ask only abou
         if status != "ok":
             raise ValueError(f"助手请求未完成（{status}），已计 1 次，未自动重试")
         check(
-            provider.matches_model(receipt, CODEX_MODEL)
+            provider.matches_model(receipt, selected.model, provider=selected.provider)
             and receipt["prompt_sha256"] == sha256(prompt.encode()).hexdigest(),
             "助手回执不匹配",
         )
@@ -526,6 +541,9 @@ Use any existing checks that are visible in the approved material. Ask only abou
             "calls": self.calls,
             "usage": receipt.get("usage"),
             "elapsedMs": receipt["elapsed_ms"],
+            "provider": selected.provider,
+            "requestedModel": selected.model,
+            "model": receipt.get("model"),
         }
 
     def apply(self, body):
