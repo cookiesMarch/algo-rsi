@@ -17,6 +17,7 @@ from .scope import check
 POLICY = {"version": 1, "referenceLimit": 4}
 ADAPTIVE_POLICY = POLICY | {"version": 3, "referenceFormat": "mechanisms"}
 PHASED_POLICY = ADAPTIVE_POLICY | {"version": 4}
+AUTONOMOUS_POLICY = ADAPTIVE_POLICY | {"version": 5}
 HISTORY_LIMIT = 8
 DIFF_BYTES = 3072
 
@@ -31,12 +32,15 @@ def policy(
     if strategy.get("searchMode") != "adaptive":
         return POLICY
     if frozen is None:
-        return PHASED_POLICY
+        return AUTONOMOUS_POLICY
     # Direct callers without a frozen policy predate phased scheduling.
     saved = frozen.get("qualityContext", ADAPTIVE_POLICY)
     check(
-        saved in (ADAPTIVE_POLICY, PHASED_POLICY), "自适应搜索的上下文版本或配置不匹配"
+        saved in (ADAPTIVE_POLICY, PHASED_POLICY, AUTONOMOUS_POLICY),
+        "自适应搜索的上下文版本或配置不匹配",
     )
+    if saved == AUTONOMOUS_POLICY:
+        return AUTONOMOUS_POLICY
     return PHASED_POLICY if saved == PHASED_POLICY else ADAPTIVE_POLICY
 
 
@@ -46,11 +50,26 @@ def design_task(
     references: Sequence[tuple[str, Program]],
     audit: JournalFields | None,
 ) -> str:
-    if policy(record["strategy"], record) is PHASED_POLICY:
+    if policy(record["strategy"], record) in (PHASED_POLICY, AUTONOMOUS_POLICY):
         from . import phase_schedule
 
         labels = [program.id.split(":")[0] for _, program in references]
         decision = phase_schedule.decide(record, start | {"referenceIds": labels})
+        # A helper module can have frozen external callers whose API is not
+        # represented by the solver entry. Keep the real parent available.
+        cfg = record.get("config", {})
+        entry = cfg.get("entry", "").partition(":")[0]
+        if (
+            decision["task"] == "independent"
+            and record.get("qualityContext") == AUTONOMOUS_POLICY
+            and record.get("study", {}).get("algorithmMode") != "full"
+            and any(t != entry + "#module" for t in cfg.get("targets", []))
+        ):
+            decision = decision | {
+                "task": "innovation",
+                "drawnTask": "independent",
+                "fallback": "externalCallers",
+            }
         # Only the task and its existing instructions belong in provider input.
         if audit is not None:
             audit["phaseDecision"] = decision
@@ -130,6 +149,31 @@ def _outcome(
     return outcome
 
 
+def research_feedback(record: JournalFields, start: JournalFields) -> JournalFields:
+    """Bounded development observations. Never include raw judge messages or outputs."""
+    from . import constraint_feedback
+
+    prior = prior_events(record, start)
+    labels = {"P00", start["parent"], *(e["id"] for e in prior[-3:])}
+    by_version = {"P00": record["baseline"]}
+    by_version.update(
+        {e["id"]: e.get("evaluation") for e in prior if e["id"] in labels}
+    )
+    evidence = {}
+    for label, result in by_version.items():
+        report = constraint_feedback.summarize(record, result)
+        if report.get("constraints"):
+            evidence[label] = report
+    return {
+        "constraintsByVersion": evidence,
+        "interpretation": (
+            "Observed development results only. A positive margin means slack; "
+            "a missing measurement is unknown. Form a testable hypothesis, "
+            "then use measured changes to revise it. Never relax a hard rule."
+        ),
+    }
+
+
 def sample(
     record: JournalFields,
     start: JournalFields,
@@ -196,13 +240,17 @@ def sample(
         "references": refs,
         "ancestry": ancestry,
         "guidance": None
-        if active is PHASED_POLICY
+        if active in (PHASED_POLICY, AUTONOMOUS_POLICY)
         else switch_mechanism(events, start),
     }
     if adaptive:
         context["explorationType"] = task
         context["suggestion"] = design_tasks.SUGGESTIONS[task]
         context["explorationMemory"] = exploration_memory.summarize(record, start)
+        if active is AUTONOMOUS_POLICY and independent:
+            context["baselineScore"] = record["baseline"]["score"]
+        if active is AUTONOMOUS_POLICY and not independent:
+            context["developmentEvidence"] = research_feedback(record, start)
         context["referenceMeaning"] = (
             "Only reference identifiers and measured outcomes are shown for independent design."
             if independent
@@ -222,11 +270,16 @@ def evidence(context: JournalFields, prompt: str) -> JournalFields:
         {k: ref[k] for k in ("id", "role", "island", "sourceSha256")}
         | (mechanisms.evidence(ref) if "mechanisms" in ref else {})
         | ({"codeWithheld": True} if ref.get("codeWithheld") else {})
+        | (
+            {"promptWithheld": True}
+            if context["version"] == 5 and ref.get("codeWithheld")
+            else {}
+        )
         for ref in context["references"]
     ]
     return {
         "references": refs,
-        "referenceIds": [ref["id"] for ref in refs],
+        "referenceIds": [ref["id"] for ref in refs if not ref.get("promptWithheld")],
         "promptVersion": context["version"],
         **(
             {"explorationType": context["explorationType"]}

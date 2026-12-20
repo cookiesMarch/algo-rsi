@@ -60,3 +60,43 @@ def _signatures(source: str) -> str:
         elif isinstance(node, ast.ClassDef):
             declarations.append(f"class {node.name}: ...")
     return "\n".join(declarations)
+
+
+def contract_only(
+    context: dict, regions: Mapping[str, str], entry: str
+) -> tuple[dict, dict]:
+    """Keep visible interfaces of partial edits. Strip implementation hints for a fresh design."""
+    path, _, name = entry.partition(":")
+    readonly = context.get("readOnly", {})
+    contracts = {k: readonly[k] for k in ("input", "searchGuards") if k in readonly}
+    stubs = {}
+    for key, source in regions.items():
+        filename, _, selector = key.partition("#")
+        if selector == "module":
+            stubs[key] = ""
+            if filename == path:
+                for node in ast.parse(source).body:
+                    if (
+                        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and node.name == name
+                    ):
+                        stubs[key] = _signatures(ast.unparse(node))
+                        break
+        else:
+            # A block or a single callable is constrained by the frozen caller.
+            stubs[key] = (
+                source if selector.startswith("block:") else _signatures(source)
+            )
+            facts = readonly.get("regions", {}).get(key)
+            if facts:
+                contracts.setdefault("regions", {})[key] = facts
+    policy = context["qualitySearch"]
+    return {
+        "id": context["id"],
+        "readOnly": contracts,
+        "qualitySearch": {
+            k: policy[k]
+            for k in ("version", "explorationType", "guidance", "baselineScore")
+            if k in policy
+        },
+    }, stubs

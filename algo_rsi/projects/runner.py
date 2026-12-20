@@ -297,11 +297,9 @@ def evaluate(
         if long_run:
             scope.check(
                 dependency_site is not None
-                and (dependency_site / "numpy").is_dir()
-                and (dependency_site / "scipy").is_dir()
                 and type(solver_seconds) is int
                 and environment.check_execution(
-                    pristine, files, entry, evaluator, data, direction
+                    pristine, files, entry, evaluator, data, direction, dependency_site
                 ),
                 "单次求解时限与登记的任务不匹配",
             )

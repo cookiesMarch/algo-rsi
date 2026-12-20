@@ -51,7 +51,7 @@ def test_replays_same_baseline_and_freezes_seed_in_normal_pending_ticket(compari
         ticket, files, frozen = app.projects.pending
         assert ticket == plan["ticket"]
         assert frozen["strategy"] == strategy
-        assert frozen["qualityContext"]["version"] == (4 if mode == "adaptive" else 1)
+        assert frozen["qualityContext"]["version"] == (5 if mode == "adaptive" else 1)
         assert frozen["baseline"] == baseline
         assert frozen["snapshot"] == digest(files) == request["snapshot"]
         assert frozen["modelPolicy"] == {

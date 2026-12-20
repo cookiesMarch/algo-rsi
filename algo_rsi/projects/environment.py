@@ -27,6 +27,7 @@ TURN_SECONDS = 90 + NUMERIC_SECONDS + 20
 class _Profile(NamedTuple):
     contract: tuple[str, str, str, str]
     local_metrics: frozenset[str]
+    dependencies: tuple[str, ...]
     unordered_rows: str | None = None
 
     def result_key(self, evaluation):
@@ -39,12 +40,18 @@ class _Profile(NamedTuple):
 
 # Digest of the reviewed solver, judge, helper modules and development input.
 # A dependency declaration alone never grants a longer run.
+_CIRCLE = _Profile(
+    ("solver.py:solve", "judge.py:evaluate", "dev.json", "max"),
+    frozenset({"bks", "signedGapPct"}),
+    dependencies=tuple(sorted(_NUMERIC)),
+    unordered_rows="circles",
+)
 _LONG_TASKS = {
-    "d824071401ef6f58ca5704b5f687a4adb6860cc15269bbe924925825f37eaf9d": _Profile(
-        ("solver.py:solve", "judge.py:evaluate", "dev.json", "max"),
-        frozenset({"bks", "signedGapPct"}),
-        unordered_rows="circles",
-    )
+    "d824071401ef6f58ca5704b5f687a4adb6860cc15269bbe924925825f37eaf9d": _CIRCLE,
+    # Same reviewed task without the helper optimizer or SciPy.
+    "9d7d23f31c8bd19d1718328d489cc6b9207918d7a157c4b7f7576e57d8f551cb": _CIRCLE._replace(
+        dependencies=("numpy==2.5.5",)
+    ),
 }
 _WHEELS = {
     **_NUMERIC,
@@ -111,8 +118,8 @@ def fixed_seconds(files):
     info = describe(files)
     if (
         not info["error"]
-        and info["dependencies"] == sorted(_NUMERIC)
-        and _profile(files)
+        and (profile := _profile(files))
+        and tuple(info["dependencies"]) == profile.dependencies
     ):
         return NUMERIC_SECONDS
     return None
@@ -135,7 +142,7 @@ def authorize(files, config):
         if (
             not profile
             or signature.get("protocol") != "uv-numeric-v1"
-            or signature.get("dependencies") != sorted(_NUMERIC)
+            or signature.get("dependencies") != list(profile.dependencies)
             or signature.get("threads") != 1
             or profile.contract
             != tuple(
@@ -158,12 +165,24 @@ def sampling_profile(files, config):
     return _profile(files)
 
 
-def check_execution(pristine, candidate, entry, evaluator, data, direction):
+def check_execution(
+    pristine: dict[str, str],
+    candidate: dict[str, str],
+    entry: str,
+    evaluator: str,
+    data: str,
+    direction: str,
+    site: Path,
+) -> bool:
     source = entry.partition(":")[0]
     profile = _profile(pristine)
     return (
         profile is not None
         and profile.contract == (entry, evaluator, data, direction)
+        and all(
+            (site / pin.partition("==")[0]).is_dir() == (pin in profile.dependencies)
+            for pin in _NUMERIC
+        )
         and candidate == pristine | {source: candidate.get(source)}
     )
 

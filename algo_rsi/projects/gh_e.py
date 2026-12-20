@@ -1,5 +1,6 @@
 """Registered GH1000 ALNS V2 study with full algorithm module evolution."""
 
+import ast
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from hashlib import sha256
@@ -27,6 +28,35 @@ ISLAND_FOCUS = (
     "破坏修复与自适应选择",
     "搜索控制与时间分配",
     "自由探索与结构创新",
+)
+# The runner-facing contract is independent of the frozen baseline's internals.
+SOLVER_CONTRACT = """Implement algorithm.search(parsed, publish, elapsed, seed, vehicle_cap).
+parsed is a built-in list [head, coords, windows, demands].
+head is a dict[str, str] with keys SERVICE_TIME, CAPACITY and VEHICLES.
+coords, windows and demands are list[list[int]], indexed by node from 0.
+Each coords item is [x, y], each windows item is [earliest, latest] for
+service start, and each demands item is [demand]. Node 0 is the depot.
+The travel cost of an edge is isqrt(100 * ((x - u)**2 + (y - v)**2)).
+Use the same integer tenths for travel time and multiply time windows and
+service time by ten. Waiting is allowed. Depart at or after depot opening,
+serve each customer exactly once within capacity and service-start windows,
+and return to the depot by closing. An eligible plan must respect both the
+instance VEHICLES limit and vehicle_cap, an int or None for the original run.
+
+publish(routes) takes a complete list or tuple of nonempty lists or tuples of
+built-in int customer IDs from 1 to len(coords)-1, without depot IDs. The
+runner checks submitted plans independently and retains the best compliant
+plan received within the deadline. At most 1024 publications are accepted.
+elapsed() returns float seconds since solve started, including initialization.
+Return before the 5-second deadline. seed is a supplied int for randomization.
+Return a flat dict of up to 96 nonnegative finite numeric diagnostics, with
+values at most 2**53 - 1 and ASCII snake_case keys up to 64 characters.
+The score comes solely from eligible published routes.
+No external I/O is available."""
+OBJECTIVE = (
+    "Minimize the sum of the six development-instance distances using the same "
+    "fixed seed (42), 5-second limit per instance including initialization, "
+    "and per-instance vehicle cap measured from the frozen original."
 )
 MODULES = frozenset({"algorithm.py", "operators.py", "policy.py"})
 BASELINE_SOURCE = "alns-v2"
@@ -88,6 +118,26 @@ def require_original(files, config):
         matches(files, config) and digest(files) == PROJECT_SHA,
         "GH1000 ALNS V2 实验须从登记原版开始",
     )
+
+
+def check_replacement(files: dict[str, str], changes: dict[str, str]) -> None:
+    """Independent designs may not implicitly inherit a hidden helper module."""
+    entry = "algorithm.py"
+    key = entry + "#module"
+    check(
+        key in changes
+        and ast.dump(ast.parse(changes[key])) != ast.dump(ast.parse(files[entry]))
+    )
+    for source in changes.values():
+        for node in ast.walk(ast.parse(source)):
+            names = ()
+            if isinstance(node, ast.Import):
+                names = (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                names = (node.module,)
+            for name in names:
+                if f"{name}.py" in MODULES:
+                    check(f"{name}.py#module" in changes)
 
 
 def validate(files):

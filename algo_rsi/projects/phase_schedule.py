@@ -3,7 +3,7 @@
 from math import isclose, isfinite
 from random import Random
 
-from . import environment
+from . import environment, search_signals
 from .exploration_memory import _prefix
 
 _TASKS = ("deepen", "innovation", "combination", "independent")
@@ -108,8 +108,34 @@ def _phase(events, remaining, stale, failures, branches):
     return "explore", "initial"
 
 
-def _weights(phase, events, references, valid_ids):
+def _adaptive_phase(
+    events, remaining, stale, failures, branches, diversity, pressure, gain
+):
+    if remaining <= 2 or remaining * 9 <= len(events):
+        return "refine", "limited_budget"
+    if stale >= 3 and failures >= 2:
+        return "breakthrough", "failures"
+    if stale >= 4 and (branches == 1 or diversity is not None):
+        return "breakthrough", "concentration"
+    if stale >= 4 and pressure:
+        return "breakthrough", "constraint_pressure"
+    if stale >= 5:
+        return "breakthrough", "stall"
+    if stale < len(events):
+        # A small but measurable gain supports precision work instead of
+        # mistaking it for inactivity. This is a scale heuristic, not a score cutoff.
+        if gain is not None and gain < 1e-5 and stale <= 2:
+            return "refine", "measurable_fine_gain"
+        return "deepen", "recent_gain"
+    return "explore", "initial"
+
+
+def _weights(phase, events, references, valid_ids, *, diversify=False):
     weights = list(_WEIGHTS[phase])
+    if diversify:
+        # Multiple branches converged on the same structure. Reserve more
+        # attempts for independent mechanisms, without closing either route.
+        weights = [weights[0] - 5, weights[1] + 5, weights[2] - 5, weights[3] + 5]
     if not references:
         weights[2] = 0
     for index, task in enumerate(_TASKS):
@@ -131,15 +157,45 @@ def decide(record: dict, start: dict) -> dict:
     attempt = int(start["id"][1:])
     events = _prefix(record, attempt)
     valid_ids = {e["id"] for e in events if _valid(e, registered="study" in record)}
-    stale = _stale(record, events, valid_ids)
     remaining = _remaining(record, events, len(valid_ids))
     recent = events[-4:]
     failures = sum(e["id"] not in valid_ids for e in recent)
     branches = len(
         {e.get("selectionEvidence", {}).get("branch") or e["parent"] for e in recent}
     )
-    phase, reason = _phase(events, remaining, stale, failures, branches)
-    weights = _weights(phase, events, start.get("referenceIds"), valid_ids)
+    current = (record.get("qualityContext") or {}).get("version") == 5
+    details = {}
+    diversify = False
+    if current:
+        stale, relative_gain = search_signals.progress(record, events, valid_ids)
+        concentration = search_signals.concentration(recent)
+        pressure = search_signals.constraint_pressure(recent)
+        phase, reason = _adaptive_phase(
+            events,
+            remaining,
+            stale,
+            failures,
+            branches,
+            concentration,
+            pressure,
+            relative_gain,
+        )
+        diversify = (
+            phase == "breakthrough" and branches >= 2 and concentration is not None
+        )
+        details = {
+            "signals": {
+                "concentration": concentration,
+                "repeatedConstraintPressure": pressure,
+                "lastMaterialRelativeGain": relative_gain,
+            }
+        }
+    else:
+        stale = _stale(record, events, valid_ids)
+        phase, reason = _phase(events, remaining, stale, failures, branches)
+    weights = _weights(
+        phase, events, start.get("referenceIds"), valid_ids, diversify=diversify
+    )
     rng = Random(f"phase:{record['strategy']['seed']}:{attempt}")
     return {
         "phase": phase,
@@ -150,4 +206,5 @@ def decide(record: dict, start: dict) -> dict:
         "stale": stale,
         "failures": failures,
         "branches": branches,
+        **details,
     }

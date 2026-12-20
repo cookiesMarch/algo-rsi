@@ -56,6 +56,7 @@ def prepare(
     check_mode=None,
     model_policy=None,
     contextual=False,
+    saved_output=None,
 ):
     if replay_record is not None and "modelPolicy" in replay_record:
         check(replay_record["mode"] == "codex")
@@ -90,7 +91,12 @@ def prepare(
         worker.prompt(prompt_config, preview, {}, native=native)
     # A second timed solve would produce a different sequence of iterations.
     study = batch.registered(files, config)
-    if native:
+    if saved_output:
+        check(replay_record is not None and not config["test"])
+        baseline = task.review_output(
+            files, config, replay_record["baseline"], saved_output
+        )
+    elif native:
         if replay_record is None:
             check_environment(native_study)
         baseline = (
@@ -132,15 +138,23 @@ def prepare(
         fields["sourcePolicy"] = "project-budget-v1"
     if strategy.get("qualitySearch"):
         fields["qualityContext"] = quality.policy(strategy, frozen).copy()
+    if fields.get("qualityContext") == quality.AUTONOMOUS_POLICY:
+        profile = environment.sampling_profile(files, config)
+        if profile and profile.unordered_rows == "circles":
+            fields["feedbackProfile"] = "circle-v1"
     if frozen is not None:
         check(
-            digest(frozen.get("qualityContext")) == digest(fields.get("qualityContext"))
+            frozen.get("feedbackProfile") == fields.get("feedbackProfile")
+            and digest(frozen.get("qualityContext"))
+            == digest(fields.get("qualityContext"))
         )
     if native:
         fields["study"] = native_study.SPEC
     elif study:
         fields["study"] = batch.SPEC
     if gh_study.full(native_study):
+        if frozen is None or "contractVersion" in frozen:
+            fields["contractVersion"] = 5
         fields["proposalContext"] = native_study.proposal_context(files, baseline)
         fields["promptPreview"], _, _ = discovery.sample(
             fields,
@@ -326,6 +340,8 @@ class Trial:
         self.site = None
         self.provider = provider
         self.replay = provider is None
+        self.saved_output = None
+        self.unavailable_outputs = []
         self.full = gh_study.full(self.native_study)
         self.search = Search(
             record["strategy"],
@@ -578,6 +594,8 @@ class Trial:
                 native=self.native,
                 alns=gh_study.alns(self.native_study),
                 full=gh_study.full(self.native_study),
+                replacements_only=start.get("promptVersion") == 6
+                and start.get("explorationType") == "independent",
             )
             check(receipt["response"] == proposal)
             hypothesis = proposal["hypothesis"]
@@ -600,6 +618,19 @@ class Trial:
                 )
             elif not self.replay:
                 result = measured
+            elif self.saved_output:
+                check(isinstance(measured, dict))
+                if self.saved_output in measured.get("artifacts", {}):
+                    result = task.review_output(
+                        self.files, self.cfg, measured, self.saved_output
+                    )
+                else:
+                    # A failure without a retained layout has no score to replay.
+                    check(
+                        measured.get("valid") is False and measured.get("score") is None
+                    )
+                    self.unavailable_outputs.append(label)
+                    result = measured
             elif timed.matches(self.files, self.cfg):
                 result = timed.replay(self.files, measured)
             else:
@@ -637,6 +668,20 @@ class Trial:
             if result["valid"]:
                 features = gh_e_discovery.behavior(result)
                 start["behavior"] = features
+        if sources and self.record.get("qualityContext") == quality.AUTONOMOUS_POLICY:
+            from . import constraint_feedback, search_signals
+
+            observed = result
+            if self.full and result["valid"]:
+                observed = result | {
+                    "searchObservation": gh_e_discovery.score_observation(result)
+                }
+            start["mechanismSignals"] = search_signals.describe(
+                scope.preview(child, self.cfg), observed
+            )
+            start["constraintFeedback"] = constraint_feedback.summarize(
+                self.record, result
+            )
         if self.replay:
             self.search.apply(int(label[1:]), code, result, features=features)
         best, elites = self.search.selection()
@@ -1026,9 +1071,14 @@ class Trial:
         self.decide(ending)
 
 
-def verify(folder):
+def verify(folder, *, saved_outputs=False):
     record = history.load(folder)
     files = history.snapshot(folder, record)
+    key = None
+    if saved_outputs:
+        profile = environment.sampling_profile(files, record["config"])
+        check(profile and profile.unordered_rows and not record["config"]["test"])
+        key = profile.unordered_rows
     plan = prepare(
         files,
         record["config"],
@@ -1036,6 +1086,7 @@ def verify(folder):
         record["limit"],
         replay_record=record,
         check_mode=record.get("checkMode"),
+        saved_output=key,
     )
     check(plan.get("study") == record.get("study"))
     check(
@@ -1045,5 +1096,13 @@ def verify(folder):
     check(
         all(digest(v) == digest(record[k]) for k, v in plan.items() if k != "preview")
     )
-    Trial(folder, files, record, None).verify()
+    trial = Trial(folder, files, record, None)
+    trial.saved_output = key
+    trial.verify()
+    if saved_outputs:
+        return {
+            "verified": True,
+            "scope": "savedOutputs",
+            "missingInvalidOutputs": trial.unavailable_outputs,
+        }
     return {"verified": True}

@@ -675,7 +675,7 @@ def test_adaptive_plan_receipt_and_strict_phase_replay(app, tmp_path):
     strategy = PRESETS["quick"] | {"qualitySearch": True, "searchMode": "adaptive"}
     request = inspect_and_plan(app, strategy=strategy, limit=3)
     plan = app.projects.pending[2]
-    assert plan["qualityContext"]["version"] == 4
+    assert plan["qualityContext"]["version"] == 5
     run = app.write("/api/projects/start", request)
     app.projects.worker.join(timeout=20)
     folder = app.projects.folder(run["id"])
@@ -685,7 +685,7 @@ def test_adaptive_plan_receipt_and_strict_phase_replay(app, tmp_path):
     for event in record["events"]:
         prompt = (tmp_path / (event["id"] + ".stdin")).read_text()
         context = json.loads(prompt.splitlines()[-1])["qualitySearch"]
-        assert context["version"] == event["promptVersion"] == 4
+        assert context["version"] == event["promptVersion"] == 5
         assert (
             context["explorationType"]
             == event["explorationType"]
@@ -728,7 +728,7 @@ def test_legacy_adaptive_plan_and_unknown_policy(app):
     assert "Try a different" in prompt
     current = search.prepare(TASK, config, strategy, 4)
     assert "Try a different" not in sample(current)[0]
-    for bad in (legacy | {"version": 5}, legacy | {"referenceLimit": 20}):
+    for bad in (legacy | {"version": 6}, legacy | {"referenceLimit": 20}):
         with pytest.raises(ValueError):
             search.prepare(
                 TASK, config, strategy, 4, replay_record=old | {"qualityContext": bad}

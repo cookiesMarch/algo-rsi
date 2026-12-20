@@ -100,7 +100,9 @@ def test_quality_search_authorization_and_actual_lineage():
             assert.match(prepared(full,false,''),/data-act="authorize" >/)
             const phased={...full,qualityContext:{...qualityContext,version:4}}
             assert.match(prepared(phased,false,''),/data-act="authorize" >/)
-            for (const patch of [{version:5},{referenceFormat:null},{referenceLimit:5}]) {
+            const autonomous={...phased,qualityContext:{...phased.qualityContext,version:5}}
+            assert.match(prepared(autonomous,false,''),/data-act="authorize" >/)
+            for (const patch of [{version:6},{referenceFormat:null},{referenceLimit:5}]) {
               assert.match(prepared({...phased,qualityContext:{...phased.qualityContext,...patch}},false,''),
                 /data-act="authorize" disabled/)
             }

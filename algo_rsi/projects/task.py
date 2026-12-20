@@ -87,6 +87,22 @@ def score(files, config, candidate=None, *, test=False, site=None):
     return result
 
 
+def review_output(files, config, measured, key):
+    """Re-score a saved output using the pinned judge without executing the solver."""
+    data = config["development"]
+    value = measured.get("artifacts", {}).get(key)
+    scope.check(isinstance(value, list) and value)
+    # Only the registered single-call numeric profile has an invertible artifact.
+    return runner.evaluate(
+        {k: v for k, v in files.items() if k.endswith(".py") or k == data},
+        config["entry"],
+        config["evaluator"],
+        data,
+        config["direction"],
+        fixture_outputs=(value,),
+    )
+
+
 def require_search_baseline(config, metrics):
     missing = config.get("searchGuards", {}).keys() - metrics.keys()
     scope.check(not missing, "开发基线缺少搜索保护指标 · " + "、".join(sorted(missing)))

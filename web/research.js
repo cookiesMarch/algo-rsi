@@ -17,7 +17,7 @@ const cite=id=>`<button type="button" class="cite" data-pick="${h(id)}">${h(id)}
 const citations=rows=>rows.map(r=>cite(r.id)).join('、')
 const title=row=>h(tasks[row.explorationType]??row.explorationType??'')
 const components=row=>[...new Set(row.changedComponents?.length?row.changedComponents:row.changedFiles??[])]
-const references=row=>row.references??row.referenceIds?.map(id=>({id}))??[]
+const references=row=>(row.references??row.referenceIds?.map(id=>({id}))??[]).filter(r=>!r.promptWithheld)
 const gain=(parent,row,direction)=>valid(parent)&&valid(row)&&['min','max'].includes(direction)?
   (score(row)-score(parent))*(direction==='min'?-1:1):null
 const gainLabel=n=>n==null?'—':n>0?'改善 '+show(n):n<0?'退化 '+show(-n):'持平'

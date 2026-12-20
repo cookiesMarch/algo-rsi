@@ -164,10 +164,10 @@ for event in (
         in (tmp_path / "P03").read_text()
     )
     if adaptive:
-        assert plan["qualityContext"]["version"] == 4
+        assert plan["qualityContext"]["version"] == 5
         assert a["explorationType"] == "innovation"
         for event in record["events"]:
-            assert event["promptVersion"] == 5
+            assert event["promptVersion"] == 6
             sent = (tmp_path / event["id"]).read_text()
             assert "phaseDecision" not in sent
             assert "Try a different" not in sent

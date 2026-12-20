@@ -84,7 +84,9 @@ def native_context(baseline, *, total_distance=False):
     }
 
 
-def prompt(config, regions, context, *, read_only=None, native=False, legacy_size=False):
+def prompt(
+    config, regions, context, *, read_only=None, native=False, legacy_size=False
+):
     explanation = ""
     if read_only is not None:
         # Evaluator messages may expose instance values. Send measured outcomes only.
@@ -122,14 +124,34 @@ def prompt(config, regions, context, *, read_only=None, native=False, legacy_siz
             *(item.get("feedback", "") for item in context.get("feedback", [])),
         ]
     )
-    if "qualitySearch" in context:
+    quality = context.get("qualitySearch", {})
+    independent = (
+        quality.get("version") == 5 and quality.get("explorationType") == "independent"
+    )
+    if independent:
+        context, regions = design_tasks.contract_only(context, regions, config["entry"])
+        if native and read_only:
+            # An expression inside a fixed host still needs the host's API contract.
+            context["readOnly"].update(
+                {
+                    k: read_only[k]
+                    for k in ("signatures", "protocol", "bounds", "semantics")
+                    if k in read_only
+                }
+            )
+        explanation += (
+            "Design independently from the stated contract and measured baseline. "
+            "Supply complete replacements only inside authorized regions. "
+            "Preserve external interfaces and any unselected code.\n"
+        )
+    elif "qualitySearch" in context:
         explanation += (
             "Reference diffs, ancestry and measured outcomes explain alternatives. "
             "They are read-only and do not establish causation. Keep edits within "
             "the supplied parent regions.\n"
         )
     design = context.get("qualitySearch", {}).get("explorationType")
-    if design:
+    if design and not independent:
         explanation += design_tasks.REFERENCE_BASELINE + "\n"
         if design == "independent":
             explanation += (
@@ -203,11 +225,25 @@ def localized_changes(edits, regions):
 
 
 def decode(
-    raw, files, config, seen, *, reserved=0, native=False, alns=False, full=False
+    raw,
+    files,
+    config,
+    seen,
+    *,
+    reserved=0,
+    native=False,
+    alns=False,
+    full=False,
+    replacements_only=False,
 ):
     try:
         data = json.loads(raw, object_pairs_hook=scope.unique)
-        if full and isinstance(data, dict) and data.keys() == {"hypothesis", "edits"}:
+        if (
+            full
+            and not replacements_only
+            and isinstance(data, dict)
+            and data.keys() == {"hypothesis", "edits"}
+        ):
             data["changes"] = localized_changes(
                 data.pop("edits"), scope.preview(files, config)
             )
@@ -223,6 +259,8 @@ def decode(
         if full:
             from algo_rsi.projects import gh_e
 
+            if replacements_only:
+                gh_e.check_replacement(files, data["changes"])
             check_model_text([h])
             gh_e.validate(next_files)
         elif native:
@@ -286,6 +324,8 @@ class Client:
                 native="nativeDeadline" in g,
                 alns=g.get("nativeKind") == "alns",
                 full=g.get("nativeFull", False),
+                replacements_only=g.get("sampling", {}).get("contextVersion") == 5
+                and g["sampling"]["experiment"]["explorationType"] == "independent",
             ),
         )
         if "evaluationSlot" in g:

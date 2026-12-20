@@ -176,10 +176,12 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
   const limit=record.limit??'—'
   const counters=`<div><dt>${timeLabel}</dt><dd>${h(time)}</dd></div>
     <div><dt>有效迭代</dt><dd>${valid}${strategy?.iterations!=null?` <small>/ ${h(strategy.iterations)}</small>`:''}</dd></div>`
+  const saved=!record.config?.test && record.config?.environment?.protocol==='uv-numeric-v1' && record.baseline?.artifacts?.circles
+  const verifyLabel=saved?(verified?'保存解复算一致':'复算保存解'):(verified?'复算一致':'离线复算')
   const visibleReason=!live && singleDataset(record)?reason.replace(/未提供独立测试集[。.]?$/,'').trim():reason
   return `<div class="agentHead"><strong>${h(statuses[record.status]??record.status)}</strong>
     ${live ? record.frozen?'':button('stop',stop?'已请求停止':'停止实验',stop,'link') :
-      record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verified?'复算一致':'离线复算',!!verified||!available,'link')}</div>
+      record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verifyLabel,!!verified||!available,'link')}</div>
     <div class="ledger run-summary">
       <dl class="run-facts">
         ${live?counters:''}
@@ -219,6 +221,7 @@ function assessment(record) {
 function phaseNote(record,row) {
   const phases={explore:'广泛探索',deepen:'深入优化',breakthrough:'突破停滞',refine:'精细收敛'}
   const reasons={initial:'初期试探',recent_gain:'近期有改善',failures:'近期重复或无效提案较多',
+    constraint_pressure:'反复接近或超出约束',measurable_fine_gain:'近期有可测的微小改善',
     concentration:'近期探索集中',stall:'近期未见明显改善',limited_budget:'剩余预算有限'}
   const decision=row.phaseDecision
   if (!phasedSearch(record) || !decision || !Object.hasOwn(phases,decision.phase)) return ''

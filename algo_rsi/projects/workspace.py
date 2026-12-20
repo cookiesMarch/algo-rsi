@@ -544,12 +544,17 @@ class Projects:
                     "proposalContext",
                 )
             }
-        if path == "verify" and body.keys() == {"id"}:
+        if path == "verify" and (
+            body.keys() == {"id"}
+            or (body.keys() == {"id", "scope"} and body["scope"] == "savedOutputs")
+        ):
             folder = self.folder(body["id"])
             check(
                 self.read_record(folder)["status"]
                 in ("completed", "blocked", "stopped")
             )
+            if "scope" in body:
+                return search.verify(folder, saved_outputs=True)
             return search.verify(folder)
         raise self.problem(400, "请核对项目操作")
 
@@ -564,7 +569,9 @@ class Projects:
         check(study is not None, "公平对照仅支持有基线回执的登记项目")
         check(type(baseline) is dict, "请提供登记原版的基线回执")
         if study is gh_b:
-            check(baseline.get("baselineSource") == "official5s", "须提供 GH1000 原版基线")
+            check(
+                baseline.get("baselineSource") == "official5s", "须提供 GH1000 原版基线"
+            )
         search.check_environment(study)
         return config, {"baseline": deepcopy(baseline)}
 

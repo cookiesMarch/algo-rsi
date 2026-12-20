@@ -12,6 +12,11 @@ def _rows(result):
     return rows
 
 
+def score_observation(result):
+    """The registered runner measures distances in integer tenths."""
+    return {"scoreResolution": 0.1, "behavior": behavior(result)}
+
+
 def behavior(result):
     """Fixed-scale MAP-Elites features. Never use the solver's diagnostic claims."""
     half = total = best_ns = 0
@@ -59,6 +64,14 @@ def performance(baseline, parent):
             }
         )
     return cases
+
+
+def baseline_comparison(baseline):
+    """Measured benchmark values without instance identities or solver diagnostics."""
+    return [
+        {"case": i, "distance": row["distance"], "vehicleCap": row["vehicles"]}
+        for i, row in enumerate(_rows(baseline), 1)
+    ]
 
 
 def aggregate_baseline_profile(baseline):

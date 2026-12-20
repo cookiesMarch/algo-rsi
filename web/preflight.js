@@ -242,7 +242,7 @@ function qualityEnabled(plan) {
 
 function missingProposalPreview(plan) {
   const context=plan.qualityContext
-  if (context?.version===4) return !qualityEnabled(plan) || !phasedSearch(plan) || !plan.promptPreview
+  if ([4,5].includes(context?.version)) return !qualityEnabled(plan) || !phasedSearch(plan) || !plan.promptPreview
   if (qualityEnabled(plan)) {
     const adaptive=plan.strategy.searchMode==='adaptive'
     return context?.version!==(adaptive?3:1) ||
@@ -259,11 +259,13 @@ function proposalSendPreview(plan) {
 function qualityPreview(plan) {
   if (!qualityEnabled(plan)) return ''
   const count=plan.qualityContext?.referenceLimit
+  const autonomy=plan.qualityContext?.version===5?
+    '<p>独立设计仅提供任务契约和必要上下文。其他任务可使用已授权的开发集约束余量与违反量，不发送原始解。</p>':''
   const archived=Number.isInteger(count)?`最多 ${count} 份参考版本`:'参考版本'
   const source=`后续提案可发送${archived}的授权选区改动、版本来源、开发评分与精简历史反馈。`
   const adaptive=plan.strategy.searchMode==='adaptive'
     ?'<p>独立设计可重写授权范围内的算法，仍须遵守接口、资源和硬约束。搜索记忆只引用本实验既往获准的开发集评测、重复和失败摘要。</p>':''
-  return `<p>${h(source)}首轮以原版为亲本，后续参考由搜索选择。</p>`+adaptive+
+  return `<p>${h(source)}首轮以原版为亲本，后续参考由搜索选择。</p>`+adaptive+autonomy+
     '<p>固定评测器、原始数据、独立测试集、原始评测反馈及未授权代码留在本机。</p>'
 }
 

@@ -653,9 +653,12 @@ async function verify() {
   state.verified='busy'
   drawRun()
   try {
-    const result=await api('verify',{id:run})
-    state.verified=result.verified===true
-    notice(state.verified?'复算一致':'未通过复算')
+    const saved=!state.record.config?.test && state.record.config?.environment?.protocol==='uv-numeric-v1' && state.record.baseline?.artifacts?.circles
+    const result=await api('verify',saved?{id:run,scope:'savedOutputs'}:{id:run})
+    state.verified=result.verified===true && (!saved || result.scope==='savedOutputs')
+    const missing=result.missingInvalidOutputs??[]
+    const note=missing.length?'未保存解的失败版本只核对记录（'+missing.join('、')+'）。':''
+    notice(!state.verified?'未通过复算':saved?'已核对提案、版本与保存解评分。'+note+'未重新运行求解器。':'复算一致')
   } catch(e) {
     state.verified=false
     error(e.message)

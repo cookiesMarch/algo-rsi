@@ -305,7 +305,7 @@ function estimate(inputs,plan) {
 export function phasedSearch(context) {
   const policy=context.qualityContext
   return context.strategy?.qualitySearch===true && context.strategy.searchMode==='adaptive' &&
-    policy?.version===4 && policy.referenceLimit===4 && policy.referenceFormat==='mechanisms'
+    [4,5].includes(policy?.version) && policy.referenceLimit===4 && policy.referenceFormat==='mechanisms'
 }
 
 export function summary(inputs,plan=null) {

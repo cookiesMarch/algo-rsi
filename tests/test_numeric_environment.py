@@ -312,6 +312,21 @@ for e in [{"type":"thread.started","thread_id":"local"},
     assert seen_refs
     assert app.write("/api/projects/verify", run) == {"verified": True}
 
+    def no_solver(*args, **kwargs):
+        pytest.fail("Saved output review must not run any solver")
+
+    monkeypatch.setattr(task, "score", no_solver)
+    monkeypatch.setattr(task, "measure", no_solver)
+    assert app.write("/api/projects/verify", run | {"scope": "savedOutputs"}) == {
+        "scope": "savedOutputs",
+        "verified": True,
+        "missingInvalidOutputs": [],
+    }
+    record["baseline"]["artifacts"]["circles"][0][2] = 1.0
+    history.store(path, record)
+    with pytest.raises(Problem, match="复算未通过"):
+        app.write("/api/projects/verify", run | {"scope": "savedOutputs"})
+
 
 def test_registered_reference_prefers_distinct_exact_outputs_over_equal_score():
     from algo_rsi.custom.islands import Search
@@ -370,3 +385,52 @@ def test_registered_reference_prefers_distinct_exact_outputs_over_equal_score():
     assert profile.result_key(result([[1], [2.000000000000001]])) != profile.result_key(
         baseline
     )
+
+
+@mac
+def test_numpy_only_profile_does_not_expose_a_bundled_optimizer():
+    files = scope.directory(PROJECT)
+    original = dict(files)
+    del files["optim.py"]
+    files["pyproject.toml"] = '[project]\ndependencies = ["numpy==2.5.5"]'
+    assert environment.fixed_seconds(files) == 200
+    assert environment.fixed_seconds(files | {"optim.py": original["optim.py"]}) is None
+    assert (
+        environment.fixed_seconds(files | {"judge.py": files["judge.py"] + "\n"})
+        is None
+    )
+    assert (
+        environment.fixed_seconds(
+            files | {"pyproject.toml": original["pyproject.toml"]}
+        )
+        is None
+    )
+    signature = environment.prepare(files)
+    assert signature["dependencies"] == ["numpy==2.5.5"]
+    cfg = intake.inspect(files)["config"] | {"environment": signature}
+    with pytest.raises(ValueError, match="登记任务"):
+        environment.authorize(
+            files, cfg | {"environment": signature | {"dependencies": APPROVED}}
+        )
+    with (
+        environment.activate(original, environment.prepare(original)) as wrong_site,
+        pytest.raises(ValueError, match="登记的任务"),
+    ):
+        task.score(files, cfg, site=wrong_site)
+    probe = """
+import numpy as np
+import resource
+assert resource.getrlimit(resource.RLIMIT_CPU) == (200, 200)
+for package in ("scipy", "pyscipopt", "optim"):
+    try:
+        __import__(package)
+    except ModuleNotFoundError as error:
+        assert error.name == package
+    else:
+        raise ValueError("unexpected optimizer")
+"""
+    with environment.activate(files, signature) as site:
+        result = task.score(
+            files, cfg, files | {"solver.py": probe + files["solver.py"]}, site=site
+        )
+        assert result["valid"] and result["score"] == 1.5766655250450543
