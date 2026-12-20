@@ -252,6 +252,7 @@ def test_all_project_archives(monkeypatch):
     completed = 0
     real = []
     quick_starts = {
+        "7680723893354f45abc5cd8dd7d19684": "52a56332a9688374c259bc70ffeeb628de8f53229477e7b8e6b21f53b9e8660a",
         "7cda31c228434c61a57b52d875893468": "092cfcaa48f144cce8064a3c17777bfecc33c74b4bdeb9257241621c09135cdf",
     }
     for folder in history.BUNDLED.iterdir():

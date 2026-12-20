@@ -31,6 +31,7 @@ uv run --frozen python -m algo_rsi.server --port 8812
 在 `main` 分支运行 `git pull --ff-only` 并重启工作台，即可在「实验记录」打开以下实验。每次搜索最多 200 次模型调用、3,000 秒，其余参数沿用示例。仓库的 [evidence/projects](evidence/projects) 按实验 ID 保存原始快照、各版源码、Diff、模型请求与回执、评测和求解结果。
 
 - [circle packing · Codex](http://127.0.0.1:8812/projects?run=7cda31c228434c61a57b52d875893468)
+- [GH1000 · ALNS V2 完整算法进化 · Codex](http://127.0.0.1:8812/projects?run=7680723893354f45abc5cd8dd7d19684)
 
 ### 从相同的初始算法开始
 
