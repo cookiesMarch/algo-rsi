@@ -86,7 +86,8 @@ def test_adaptive_project_import_and_reuse_preserve_budget_and_user_edits():
           importProject({strategy:{...original.strategy,iterations:5,patience:3,...legacy},reused:true})
           assert.equal(field('limit').value,'')
           edit('limit',40)
-          assert.deepEqual(strategyInput(),applied)
+          assert.deepEqual(strategyInput(),{...original.strategy,iterations:5,patience:3,
+            ...(Object.keys(legacy).length?legacy:{qualitySearch:true,searchMode:'adaptive'})})
         }
         importProject({...settings,limit:null})
         assert.equal(field('limit').value,'')

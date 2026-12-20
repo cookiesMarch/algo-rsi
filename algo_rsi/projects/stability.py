@@ -30,10 +30,14 @@ def _inputs(folder):
         label: history.select(folder, r, label)["sources"]
         for label in ("P00", r["frozen"])
     }
-    check(sources["P00"] == {name: files[name] for name in gh_e.MODULES})
-    for source in sources.values():
-        check(source.keys() == gh_e.MODULES)
-        gh_e_runner.validate(source)
+    initial = history.changed(files, r["config"])
+    check(sources["P00"] == initial)
+    for label, source in sources.items():
+        check(source.keys() == initial.keys())
+        complete = files | source
+        check(gh_e.matches(complete, r["config"]))
+        sources[label] = {name: complete[name] for name in gh_e.MODULES}
+        gh_e_runner.validate(sources[label])
     cases = {
         name: gh_b._cases(files, r["config"], test=name == "holdout")
         for name in ("development", "holdout")

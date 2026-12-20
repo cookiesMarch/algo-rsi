@@ -24,14 +24,14 @@ _PACKAGES = (
             # Also accept the published starter before its title and text changed.
             "3cf9f8dcfd90ce2a33d35ac3491e16eb3e162ed9d2017ca518e1f02d2faefc2f",
         ),
-        "6a5ac7f1b18b16a803f02e59b0218345cf12a30111d86dd51bc1e421c9240eb6",
+        "88250ddfee47ade85f53a02475bae1ab6f860f9fe949e424be040d9bfc37aa5e",
     ),
     (
         "vrptw",
         "gh1000-e",
         "vrptw",
         ("9928b8713a4edc772d449e47fcb7afd7b940adaada71a896c25bd879144f2c60",),
-        "920f1bdee30188810e16585893fadd6c8bfc7f6f807ed11faa38ab21a8c14cfd",
+        "e81acd3f142f594538c0475f3ec57cdc3c6973257cce79ad289841628f2e7318",
     ),
 )
 

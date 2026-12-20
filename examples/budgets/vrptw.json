@@ -1,7 +1,6 @@
 {
   "limit": 40,
   "strategy": {
-    "iterations": 40,
     "patience": 0,
     "target": null,
     "seconds": 1200,

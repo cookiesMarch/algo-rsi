@@ -6,7 +6,9 @@ import logging
 import os
 import subprocess
 import sys
+from collections import OrderedDict
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock, Thread
@@ -17,7 +19,7 @@ from algo_rsi import definition, feasibility, holdout_reuse, insights, preflight
 from algo_rsi.agent import routing, settings
 from algo_rsi.agent.provider import codex
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
-from algo_rsi.experiment.records import lock, now
+from algo_rsi.experiment.records import digest, lock, now
 from algo_rsi.limits import MAX_SEARCH_CALLS
 
 from . import (
@@ -27,6 +29,7 @@ from . import (
     frozen,
     generated,
     gh_b,
+    gh_e,
     gh_native,
     gh_study,
     history,
@@ -97,16 +100,35 @@ def _run_labels(path: Path) -> dict[str, str]:
     }
 
 
+@dataclass
+class _Draft:
+    snapshot: tuple | None = None
+    imported: dict | None = None
+    reused: dict | None = None
+    pending: tuple | None = None
+    pending_selftest: tuple | None = None
+    session: str = ""
+    proofs: dict | None = None
+
+
 class Projects:
+    @property
+    def snapshot(self):
+        return self._last.snapshot
+
+    @property
+    def pending(self):
+        return self._last.pending
+
     def __init__(self, app, problem, roots):
         self.app, self.problem = app, problem
         self.root = app.data / "projects"
         self.overview = overview.Overview(app.data, problem)
         self.selftests = selftest_gate.Gate(app.data)
-        self.reused = self.imported = None
-        self.pending_selftest = None
+        self._drafts = OrderedDict()
+        self._last = _Draft()
         self.run_labels = _run_labels(app.data / "run-labels.json")
-        self.active = self.worker = self.pending = self.snapshot = None
+        self.active = self.worker = None
         self.stopped = None
         self.accepting = False
         self.local = Lock()
@@ -376,10 +398,51 @@ class Projects:
                     return self.start(body)
                 if not self.local.acquire(blocking=False):
                     raise self.problem(409, "本地评测尚未完成")
-                if path in ("inspect", "plan", "selftest"):
-                    self.pending = self.pending_selftest = None
             try:
-                return self.local_action(path, body, comparison=comparison)
+                if path not in ("inspect", "plan", "selftest"):
+                    return self.local_action(path, body, comparison=comparison)
+                body = body.copy()
+                tab = body.pop("draftId", None)
+                check(tab is None or isinstance(tab, str) and history.ID.fullmatch(tab))
+                # A fresh page owns its own draft, even for two identical uploads.
+                # Legacy callers keep one replaceable import and ticket.
+                key = tab or "legacy"
+                if path == "inspect":
+                    restore = body.pop("restore", None)
+                    draft = _Draft(session=uuid4().hex, proofs={}) if tab else _Draft()
+                    self._drafts.pop(key, None)
+                    self._last = draft
+                    meta = self.local_action(path, body, draft=draft)
+                    if tab:
+                        stamp = digest(
+                            [
+                                body,
+                                draft.snapshot[1],
+                                draft.imported,
+                                meta["intake"]["environment"],
+                                meta.get("reuse"),
+                                meta.get("nativeSearch"),
+                                meta.get("fixedSeconds"),
+                            ]
+                        )
+                        check(
+                            restore is None or restore == stamp,
+                            "原项目内容、规则或运行环境有变化，请核对来源并重新导入",
+                        )
+                        meta["draftStamp"] = stamp
+                    self._drafts[key] = draft
+                    self._drafts.move_to_end(key)
+                    while len(self._drafts) > 8:
+                        self._drafts.popitem(last=False)
+                    return meta
+                if key not in self._drafts:
+                    if tab:
+                        raise self.problem(410, "草稿已过期，请重新核对项目")
+                    raise ValueError("项目已变化，请重新导入")
+                self._drafts.move_to_end(key)
+                draft = self._last = self._drafts[key]
+                draft.pending = draft.pending_selftest = None
+                return self.local_action(path, body, draft=draft, comparison=comparison)
             finally:
                 self.local.release()
         except BlockingIOError:
@@ -393,9 +456,8 @@ class Projects:
                 raise self.problem(409, "复算未通过，请检查记录与评测环境") from None
             raise self.problem(400, str(error)[:160]) from None
 
-    def local_action(self, path, body, *, comparison=None):
+    def local_action(self, path, body, *, draft=None, comparison=None):
         if path == "inspect":
-            self.snapshot = self.reused = self.imported = None
             preset = None
             if body.keys() == {"reuse"}:
                 record, files = frozen.original(self.folder(body["reuse"]))
@@ -409,7 +471,11 @@ class Projects:
             if "reuse" not in body:
                 files, preset = quickstart.unwrap(files)
                 meta = intake.inspect(files)
-            self.snapshot = (meta["snapshot"], files)
+                original = gh_e.original_snapshot(files, meta["config"])
+                if original is not files:
+                    files = original
+                    meta = intake.inspect(files) | {"config": meta["config"]}
+            draft.snapshot = (meta["snapshot"], files)
             native = gh_study.registered(files, meta["config"])
             result = {
                 "guardDefinitions": intake.guard_definitions(
@@ -440,6 +506,10 @@ class Projects:
                 settings = json.loads(files["strategy.json"])
                 max_calls = gh_study.call_cap(files, meta["config"], native)
                 iterations = gh_study.iteration_cap(native)
+                if gh_study.full(native):
+                    result["allowedTargets"] = scope.target_options(
+                        files, meta["config"]
+                    )
                 if preset:
                     strategy = preset.get("strategy", {})
                     check(
@@ -473,12 +543,13 @@ class Projects:
                     result["nativeSearch"].update(
                         limit=None, strategy=record["strategy"]
                     )
-                self.reused = deepcopy(meta | result)
-            self.imported = deepcopy(
+                draft.reused = deepcopy(meta | result)
+            draft.imported = deepcopy(
                 {
                     "config": meta["config"],
                     "draft": result["draft"],
                     "fixedRules": result["fixedRules"],
+                    "narrowed": "allowedTargets" in result,
                     "registered": bool(
                         native
                         or timed.matches(files, meta["config"])
@@ -504,24 +575,33 @@ class Projects:
                 "请先检查并确认本地项目可信",
             )
             check(
-                self.snapshot and body["snapshot"] == self.snapshot[0],
+                draft.snapshot and body["snapshot"] == draft.snapshot[0],
                 "项目已变化，请重新导入",
             )
-            files = self.snapshot[1]
+            files = draft.snapshot[1]
+            binding_key = (
+                (draft.session, body["snapshot"]) if draft.session else body["snapshot"]
+            )
             config = body["config"]
             check(isinstance(config, dict) and config.keys() <= scope.FIELDS)
             scope.validate_definition_text(config)
-            if self.imported:
-                config = frozen.validate_definition(self.imported, config)
-                if self.imported["registered"]:
+            if draft.imported:
+                config = frozen.validate_definition(draft.imported, config)
+                if draft.imported["registered"]:
+                    original = draft.imported["config"]
+                    narrowed = draft.imported["narrowed"]
                     check(
-                        frozen.same_execution(config, self.imported["config"]),
+                        frozen.same_execution(config, original, narrowed=narrowed),
                         "登记项目须保持原始执行入口、数据、评测器、方向和可改范围",
                     )
+                    if narrowed:
+                        scope.validate_narrowing(files, config, original)
             body = body | {"config": config}
-            if self.reused:
-                body = frozen.validate(self.reused, files, body)
+            if draft.reused:
+                body = frozen.validate(draft.reused, files, body)
             native = gh_study.registered(files, config)
+            if draft.imported and draft.imported["narrowed"]:
+                check(gh_study.full(native), "GH1000 登记项目与原始执行规则不符")
             env = intake.dependency_info(files, config)
             check(not env["error"], env["error"])
             check(
@@ -536,8 +616,10 @@ class Projects:
                     "此任务的业务检查由登记运行器执行，可在基线中查看逐例结果",
                 )
                 intake.validate_test(files, config)
-                binding = self.selftests.binding(body["snapshot"], config)
-                return self.selftests.run(files, config, binding, body["examples"])
+                binding = self.selftests.binding(binding_key, config)
+                return self.selftests.run(
+                    files, config, binding, body["examples"], draft=draft.proofs
+                )
             check(
                 "examples" not in body or isinstance(body["examples"], list),
                 "评测器自测须提供 JSON 数组",
@@ -580,10 +662,15 @@ class Projects:
                 raise ValueError(
                     preflight.project_error(files, body["config"], exc)
                 ) from None
-            binding = self.selftests.binding(body["snapshot"], plan["config"])
+            binding = self.selftests.binding(binding_key, plan["config"])
             dedicated = bool(native) or timed.matches(files, plan["config"])
             gate, evidence = self.selftests.read(
-                files, config, binding, examples_sha, dedicated=dedicated
+                files,
+                config,
+                binding,
+                examples_sha,
+                dedicated=dedicated,
+                draft=draft.proofs,
             )
             restriction = frozen.block_reason(files, plan["config"])
             if restriction:
@@ -599,8 +686,8 @@ class Projects:
             reuse = self.holdout_usage.count(plan["testHash"])
             ticket = None if restriction else uuid4().hex
             with self.app.guard:
-                self.pending = None if restriction else (ticket, files, plan)
-                self.pending_selftest = (
+                draft.pending = None if restriction else (ticket, files, plan)
+                draft.pending_selftest = (
                     binding,
                     examples_sha,
                     gate,
@@ -694,20 +781,27 @@ class Projects:
         return config, {"baseline": deepcopy(baseline)}
 
     def start(self, body):
-        if (
-            self.active
-            or self.app.active
-            or self.app.uploads.active
-            or not self.pending
-            or self.local.locked()
-        ):
-            raise self.problem(409, "已有实验运行或计划失效")
-        ticket, files, plan = self.pending
+        if self.local.locked():
+            raise self.problem(409, "本地评测尚未完成")
+        draft = next(
+            (
+                d
+                for d in self._drafts.values()
+                if d.pending and d.pending[0] == body.get("ticket")
+            ),
+            None,
+        )
+        if not draft:
+            raise self.problem(410, "计划失效，请重新预检")
+        if self.active or self.app.active or self.app.uploads.active:
+            raise self.problem(409, "已有实验运行")
+        self._last = draft
+        ticket, files, plan = draft.pending
         expected = {"ticket": ticket, "confirm": plan["token"], "consent": True}
         # The preflight ticket determines the consent protocol. A caller cannot
         # drop a field during start to downgrade an inline ticket to the old API.
         binding, examples_sha, planned_gate, evidence, dedicated, inline = (
-            self.pending_selftest
+            draft.pending_selftest
         )
         if inline:
             provider = routing.provider_of(plan["modelPolicy"])
@@ -731,7 +825,12 @@ class Projects:
         config = plan["config"]
         with self.selftests.locked(files, config, dedicated=dedicated):
             gate, latest = self.selftests.read(
-                files, config, binding, examples_sha, dedicated=dedicated
+                files,
+                config,
+                binding,
+                examples_sha,
+                dedicated=dedicated,
+                draft=draft.proofs,
             )
             if gate["blocked"]:
                 raise self.problem(409, gate["message"])
@@ -742,8 +841,8 @@ class Projects:
             self.root.mkdir(exist_ok=True, mode=0o700)
             folder = self.root / key
             record = search.begin(folder, files, plan)
-        self.pending_selftest = None
-        self.active, self.pending, self.stopped, self.accepting = key, None, None, True
+        draft.pending_selftest = None
+        self.active, draft.pending, self.stopped, self.accepting = key, None, None, True
         self.worker = Thread(
             target=self.execute, args=(folder, files, record), daemon=False
         )

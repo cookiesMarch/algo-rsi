@@ -303,10 +303,11 @@ function studyFeedback(plan) {
 }
 
 function scopePreview(plan) {
-  const files=plan.config.targets.map(id=>id.split('#')[0])
+  const {targets}=plan.config
+  const modules=targets.every(id=>id.endsWith('#module'))
   const interfaces=Object.keys(plan.proposalContext?.interfaces??{})
   return facts([
-    ['可进化 · 整个模块',files.join('、')],
+    modules?['可进化 · 整个模块',targets.map(t=>t.split('#')[0]).join('、')]:['可进化范围',targets.join('、')],
     ['只读接口',interfaces.join('、')],
     ['受保护 · 不发送','固定入口、计时器、评测器、原始数据、独立测试集和路线']
   ])+`<p>后续提案还可使用父代和参考版本、历史改动与假设、开发集逐例车次与距离、平台复核的候选求解时间和收敛轨迹、可信基线的算子汇总及失败原因。候选算法自报的运行统计仅在本地展示。</p>

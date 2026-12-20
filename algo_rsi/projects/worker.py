@@ -305,7 +305,9 @@ def decode(
         if full:
             from algo_rsi.projects import gh_e
 
-            if replacements_only:
+            # Independent design of a restricted region must keep its callers.
+            gh_e.check_signatures(files, next_files, config)
+            if replacements_only and set(config["targets"]) == gh_e.FULL_TARGETS:
                 gh_e.check_replacement(files, data["changes"])
             check_model_text([h])
             gh_e.validate(next_files)

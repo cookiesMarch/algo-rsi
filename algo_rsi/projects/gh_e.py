@@ -59,6 +59,7 @@ OBJECTIVE = (
     "and per-instance vehicle cap measured from the frozen original."
 )
 MODULES = frozenset({"algorithm.py", "operators.py", "policy.py"})
+FULL_TARGETS = frozenset(f"{name}#module" for name in MODULES)
 BASELINE_SOURCE = "alns-v2"
 MAX_CALLS = MAX_SEARCH_CALLS
 MAX_ITERATIONS = 600
@@ -83,18 +84,48 @@ def _reference():
     return files, scope.manifest(files)
 
 
+def original_snapshot(files, config):
+    """Download manifests include the selected scope. Bind that draft to exact P00."""
+    if "rsi.json" not in files or not MODULES <= files.keys() or not ROOT.is_dir():
+        return files
+    reference, registered = _reference()
+    if files["rsi.json"] == reference["rsi.json"]:
+        return files
+    original = files | {"rsi.json": reference["rsi.json"]}
+    if digest(original) != PROJECT_SHA:
+        return files
+    scope.validate_narrowing(reference, config, registered)
+    require_original(original, config)
+    return original
+
+
+def check_signatures(files, child, config):
+    functions = [k for k in config["targets"] if "#function:" in k]
+    if not functions:
+        return
+
+    def signature(source):
+        fn = ast.parse(source).body[-1]
+        return type(fn), ast.dump(fn.args)
+
+    before, after = scope.preview(files, config), scope.preview(child, config)
+    check(
+        all(signature(before[k]) == signature(after[k]) for k in functions),
+        "函数选区须保留调用签名",
+    )
+
+
 def matches(files, config, *, development_only=False):
     if (
         config.get("direction") != "min"
         or config.get("entry") != "solver.py:solve"
         or config.get("evaluator") != "judge.py:evaluate"
-        or config.get("targets") != sorted(f"{name}#module" for name in MODULES)
         or "interfaces.py" not in files
         or not ROOT.is_dir()
     ):
         return False
     reference, frozen = _reference()
-    editable = {"title", "description", "soft"}
+    editable = {"title", "description", "soft", "targets"}
     if {k: v for k, v in config.items() if k not in editable} != {
         k: v for k, v in frozen.items() if k not in editable
     }:
@@ -111,9 +142,19 @@ def matches(files, config, *, development_only=False):
         test = files.get(frozen["test"], "")
         if sha256(test.encode()).hexdigest() != TEST_SHA:
             return False
-    return files.keys() == names and all(
+    if files.keys() != names or not all(
         files[name] == reference[name] for name in names - MODULES - {frozen["test"]}
-    )
+    ):
+        return False
+    try:
+        scope.validate_narrowing(reference, config, frozen)
+        check_signatures(reference, files, config)
+        selected = {scope.path(key) for key in config["targets"]}
+        return all(files[name] == reference[name] for name in MODULES - selected) and (
+            scope.unchanged_outside(reference, files, config)
+        )
+    except (KeyError, ValueError):
+        return False
 
 
 def require_original(files, config):
@@ -155,7 +196,10 @@ def check_environment():
     gh_e_runner.check_environment()
 
 
-def proposal_context(files, baseline):
+def proposal_context(files, baseline, config=None):
+    editable = "Editable modules are algorithm.py, operators.py and policy.py."
+    if config is not None and set(config["targets"]) != FULL_TARGETS:
+        editable = "Only the explicitly selected regions are editable."
     return {
         "interfaces": {"interfaces.py": files["interfaces.py"]},
         "searchGuards": {
@@ -171,7 +215,7 @@ def proposal_context(files, baseline):
             "and 5 seconds per instance including initialization. Do not exceed "
             "the case vehicle cap. Publish physical feasible routes throughout "
             "search so the trusted runner can retain the best compliant route. "
-            "Editable modules are algorithm.py, operators.py and policy.py."
+            + editable
         ),
     }
 

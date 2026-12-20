@@ -29,7 +29,58 @@ const state={meta:null,selected:new Set(),index:null,busy:false,plan:null,record
 const interacting=()=>$('#curve [data-dragging], #lineage [data-dragging]')
 let timeout
 
+// Keep the uploaded files in this page only. Restoration rechecks the original
+// source and never resubmits a test, a plan or an authorization.
 async function api(path,body) {
+  if (path==='inspect') {
+    state.draftId??=crypto.randomUUID().replaceAll('-','')
+    const meta=await request(path,{...body,draftId:state.draftId})
+    if (!state.meta) {
+      state.origin={source:body,stamp:meta.draftStamp}
+      state.uploadItems=null
+    }
+    state.working=body
+    return meta
+  }
+  if (!['plan','selftest','start'].includes(path) || !state.meta?.draftStamp)
+    return request(path,body)
+  const before=state.meta
+  try {
+    return await request(path,path==='start'?body:{...body,draftId:state.draftId})
+  } catch (e) {
+    if (e.status!==410 || state.meta!==before) throw e
+    $('#trusted').checked=false
+    state.plan=state.last=null
+    clearLaunch()
+    invalidateTests()
+    let source=state.origin.source
+    if (state.uploadItems) {
+      try { source={files:(await readFolder(state.uploadItems)).files} }
+      catch {
+        const message='原目录的文件已变化或无法读取，请重新选择项目文件夹。'
+        error(message)
+        throw Error(message)
+      }
+    }
+    let restored
+    try {
+      restored=await request('inspect',{...source,draftId:state.draftId,restore:state.origin.stamp})
+      if (before.draftStamp!==state.origin.stamp) {
+        restored=await request('inspect',{...state.working,draftId:state.draftId,restore:before.draftStamp})
+      }
+    } catch (issue) {
+      error(issue.message)
+      throw issue
+    }
+    if (state.meta!==before) throw Error('请核对当前项目')
+    before.snapshot=restored.snapshot
+    const message='已重新核对原项目并保留草稿。请重新授权本机运行，按需重做自测并预检。'
+    error(message)
+    throw Error(message)
+  }
+}
+
+async function request(path,body) {
   let response
   try {
     response=await fetch('/api/projects/'+path,body ? {
@@ -39,7 +90,7 @@ async function api(path,body) {
     throw Error('连接中断。若刚提交启动请求，请先核对实验记录。')
   }
   const result=await response.json()
-  if (!response.ok) throw Error(result.error || '请求失败，请稍后重试')
+  if (!response.ok) throw Object.assign(Error(result.error || '请求失败，请稍后重试'),{status:response.status})
   return result
 }
 
@@ -107,9 +158,16 @@ function targetLabel(id) {
   return kind==='module'?'整个模块':(kind==='function'?'函数 ':'代码块 ')+name
 }
 
+function scopeLocked(meta) {
+  return meta.bound || (lockedExecution(meta) && !Array.isArray(meta.allowedTargets))
+}
+
 function showTargets() {
   const {meta,file,selected}=state
-  if (meta.bound || lockedExecution(meta)) {
+  const original=initialTargets(meta)
+  $('#reset-targets').hidden=scopeLocked(meta) || !original.length ||
+    (selected.size===original.length && original.every(id=>selected.has(id)))
+  if (scopeLocked(meta)) {
     const here=[...selected].filter(id=>id.split('#')[0]===file)
     $('#targets').textContent=here.length?'可修改 · '+here.map(targetLabel).join('、'):'只读'
     $('#selection').innerHTML=[...selected].map(id=>
@@ -170,7 +228,6 @@ function syncVehicleRule(current) {
 }
 
 function openGuards() {
-  $('#advanced').open=true
   $('#guard-settings').open=true
 }
 
@@ -302,7 +359,7 @@ export function focusReviewField(key) {
   if (key==='scope') {
     if (state.meta && !state.selected.size && !$('#targets input')) {
       const judge=$('#evaluator').value.split(':')[0]
-      const target=state.meta.targets.find(id=>id.split('#')[0]!==judge)
+      const target=(state.meta.allowedTargets??state.meta.targets).find(id=>id.split('#')[0]!==judge)
       if (target) viewFile(target.split('#')[0])
     }
     const panel=$('#scope-options')
@@ -360,6 +417,10 @@ function dependencies() {
   return {approvedDependencies:env.dependencies}
 }
 
+function syncDirection() {
+  $('#strategy').dispatchEvent(new CustomEvent('strategy:direction',{detail:{direction:$('#direction').value}}))
+}
+
 function showScoreRule(meta,editing=false,actual=null) {
   const rule=actual?{value:'',message:`预检返回的优化方向为${actual==='min'?'最小化':'最大化'}，请核对后重新预检。`}:
     scoreRule(meta,$('#evaluator').value)
@@ -371,6 +432,7 @@ function showScoreRule(meta,editing=false,actual=null) {
   field.required=manual
   field.disabled=!manual
   if (!editing || !manual) field.value=rule.value
+  syncDirection()
 }
 
 function setupChecks(meta) {
@@ -397,7 +459,7 @@ function setupChecks(meta) {
 
 export function initialTargets(meta,editing=false) {
   if (!editing && !lockedExecution(meta) && !meta.intake?.configured?.includes('targets')) return []
-  return meta.config.targets.filter(t=>meta.targets.includes(t))
+  return meta.config.targets.filter(t=>(meta.allowedTargets??meta.targets).includes(t))
 }
 
 function setup(meta,{skipped,editing=false}={}) {
@@ -446,8 +508,8 @@ function setup(meta,{skipped,editing=false}={}) {
   $('#open-assistant').hidden=native || !!meta.reused
   $('#review-import').hidden=false
   $('#scope-options').open=false
-  $('#scope-options summary').textContent=locked||meta.bound?'查看项目源码':'查看或修改范围'
-  $('#scope-options small').hidden=locked||meta.bound
+  $('#scope-options summary').textContent=scopeLocked(meta)?'查看项目源码':'查看或修改范围'
+  $('#scope-options small').hidden=scopeLocked(meta)
   guardCount()
   $('#paths').innerHTML=fileTree(files)
   $('#file-count').textContent=names.length+' 个文件'+(skipped?'，已跳过 '+skipped+' 项':'')
@@ -459,6 +521,8 @@ function setup(meta,{skipped,editing=false}={}) {
   $('#source-options').open=!config.entry || !config.development || !config.evaluator
   if (!editing) $('#advanced').open=false
   configureSolve(meta.fixedSeconds,config.solverSeconds)
+  $('#run-settings').hidden=$('#solve-settings').hidden
+  if (!editing) $('#run-settings').open=false
   const defaults=meta.nativeSearch??null
   const saved=meta.reused?meta.reuse:meta.quickstart
   const settings=saved?{
@@ -466,6 +530,7 @@ function setup(meta,{skipped,editing=false}={}) {
     limit:saved.limit??defaults?.limit,reused:!!meta.reused,imported:true,registered:!!defaults
   }:defaults
   $('#strategy').dispatchEvent(new CustomEvent('strategy:project',{detail:{settings,editing}}))
+  syncDirection()
   updateDatasets()
   state.selected=new Set(initialTargets(meta,editing))
   const first=[...state.selected][0]?.split('#')[0] ?? $('#entry').value.split(':')[0]
@@ -510,6 +575,7 @@ async function inspect(id,items) {
     upload=items ? await readFolder(items) : null
     state.localFiles=upload?.files
     meta=await api('inspect',upload?{files:upload.files}:{id})
+    state.uploadItems=items
     setup(meta,{skipped:upload?.skipped})
   } catch(e) {
     state.meta=null
@@ -890,10 +956,13 @@ async function action(el) {
     return
   }
   if (file) return viewFile(file)
-  if (removeTarget) {
-    state.selected.delete(removeTarget)
-    showTargets()
+  if (removeTarget || act==='reset-targets') {
+    if (scopeLocked(state.meta)) return
+    if (removeTarget) state.selected.delete(removeTarget)
+    else state.selected=new Set(initialTargets(state.meta))
+    protectJudge()
     invalidateTests()
+    syncReview()
     return
   }
   switch(act) {
@@ -971,6 +1040,7 @@ form.addEventListener('input',({target})=>{
 form.addEventListener('change',({target})=>{
   if (['entry','direction','development','evaluator','test'].includes(target.id)) state.last=null
   if (['development','test'].includes(target.id)) updateDatasets()
+  if (target.id==='direction') syncDirection()
   if (target.id==='evaluator') {
     showScoreRule(state.meta)
     protectJudge()
@@ -1042,6 +1112,7 @@ function acceptDefinition(definition) {
       $('#'+key).value=definition[key]
     }
   if (definition.soft) $('#constraint-options').open=true
+  syncDirection()
   state.selected=new Set(definition.targets)
   showTargets()
   state.last=null
@@ -1089,7 +1160,6 @@ task(async()=>{
   bindCatalog($('#examples'))
   $('#environment').hidden=index.available
   configure(index.search)
-  $('#preview').after($('#solve-settings'),$('#guard-settings'))
   $('#page').hidden=false
   if (params.has('reuse')) {
     const meta=await api('inspect',{reuse:params.get('reuse')})
@@ -1100,8 +1170,9 @@ task(async()=>{
     label.selected=true
     if (!meta.nativeSearch) review()
   } else if (ticket) {
-    const meta=await loadDraft(ticket)
-    setup(meta,{editing:true})
+    const draft=await loadDraft(ticket)
+    const meta=await api('inspect',{files:draft.files})
+    setup({...meta,assistant:draft.assistant},{editing:true})
     const label=new Option(meta.config.title+' · 设计草稿','',false,true)
     label.dataset.local=''
     $('#source').add(label)

@@ -229,7 +229,9 @@ def prepare(
     if gh_study.full(native_study):
         if frozen is None or "contractVersion" in frozen:
             fields["contractVersion"] = 5
-        fields["proposalContext"] = native_study.proposal_context(files, baseline)
+        fields["proposalContext"] = native_study.proposal_context(
+            files, baseline, config
+        )
         fields["promptPreview"], _, _ = discovery.sample(
             fields,
             {"id": "P01", "island": 1, "parent": "P00"},
@@ -275,7 +277,12 @@ def prepare(
         fields["promptPreview"] = worker.prompt(
             prompt_config,
             preview,
-            {"parent": "P00", "id": "P01", "parentScore": baseline["score"], "feedback": []},
+            {
+                "parent": "P00",
+                "id": "P01",
+                "parentScore": baseline["score"],
+                "feedback": [],
+            },
             read_only=fields.get("proposalContext"),
             native=native,
         )

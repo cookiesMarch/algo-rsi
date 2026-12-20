@@ -261,7 +261,7 @@ def path(key):
 
 
 def _chosen(files, cfg):
-    choices = cfg["targets"]
+    choices = cfg.get("targets")
     check(
         isinstance(choices, list)
         and 1 <= len(choices) <= 16
@@ -296,6 +296,54 @@ def preview(files, cfg):
         for a, b, k in regions:
             result[k] = "".join(lines[a:b])
     return result
+
+
+def target_options(files, cfg):
+    """Return regions contained in the current authorization on the original tree."""
+    options = []
+    for name, chosen in _chosen(files, cfg).items():
+        spans, _ = _spans(name, files[name])
+        for key, (start, end) in spans.items():
+            if any(
+                key == parent
+                or (
+                    a <= start <= end <= b
+                    and (parent.endswith("#module") or (a, b) != (start, end))
+                    and not key.endswith("#module")
+                )
+                for a, b, parent in chosen
+            ):
+                options.append(key)
+    return options
+
+
+def validate_narrowing(files, cfg, original):
+    chosen = _chosen(files, cfg)
+    allowed = set(target_options(files, original))
+    check(
+        all(key in allowed for spans in chosen.values() for _, _, key in spans),
+        "可改区域须在原授权范围内",
+    )
+
+
+def unchanged_outside(original, updated, cfg):
+    """Match locked segments in files that contain editable regions."""
+    before = _chosen(original, cfg)
+    after = _chosen(updated, cfg)
+
+    def locked(source, regions):
+        lines = io.StringIO(source, newline="").readlines()
+        start = 0
+        for a, b, key in regions:
+            yield key, lines[start:a]
+            start = b
+        yield None, lines[start:]
+
+    return all(
+        list(locked(original[name], regions))
+        == list(locked(updated[name], after[name]))
+        for name, regions in before.items()
+    )
 
 
 def validate_guards(guards):

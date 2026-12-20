@@ -157,12 +157,11 @@ def validate_definition(meta, config):
     return result
 
 
-def same_execution(config, original):
+def same_execution(config, original, *, narrowed=False):
+    editable = _EDITABLE | ({"targets"} if narrowed else set())
     return {"searchGuards": {}} | {
-        k: v for k, v in config.items() if k not in _EDITABLE
-    } == {"searchGuards": {}} | {
-        k: v for k, v in original.items() if k not in _EDITABLE
-    }
+        k: v for k, v in config.items() if k not in editable
+    } == {"searchGuards": {}} | {k: v for k, v in original.items() if k not in editable}
 
 
 def validate(meta, files, body):
@@ -172,14 +171,18 @@ def validate(meta, files, body):
         all(old[k] == cfg.get(k) for k in fields),
         "复用草稿的入口、数据集与评测规则须保持一致",
     )
-    targets = cfg.get("targets")
-    scope.check(
-        isinstance(targets, list) and all(k in old["targets"] for k in targets),
-        "复用草稿不能扩大原始可改范围",
-    )
+    narrowed = "allowedTargets" in meta
+    if narrowed:
+        scope.validate_narrowing(files, cfg, old)
+    else:
+        targets = cfg.get("targets")
+        scope.check(
+            isinstance(targets, list) and all(k in old["targets"] for k in targets),
+            "复用草稿不能扩大原始可改范围",
+        )
     if meta.get("nativeSearch") or timed.matches(files, old):
         scope.check(
-            same_execution(cfg, old),
+            same_execution(cfg, old, narrowed=narrowed),
             "登记任务须保持原始实验定义",
         )
     if meta["reuse"]["checks"]:

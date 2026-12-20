@@ -190,16 +190,16 @@ def test_project_review_dependency_focus_and_inferred_scope_require_selection():
         const rows=[row('qty','min','max')]
         nodes.set('#guards',{...node('guards'),children:rows})
         focusReviewField('searchGuards')
-        assert.equal(nodes.get('#advanced').open,true)
+        assert.notEqual(nodes.get('#advanced')?.open,true)
         assert.equal(nodes.get('#guard-settings').open,true)
-        nodes.get('#advanced').open=nodes.get('#guard-settings').open=false
+        nodes.get('#guard-settings').open=false
         const edited=readGuards(inspected,true)
         assert.equal(edited.searchGuards.qty,'min')
         assert.equal(edited.guards.qty,'max')
         rows.push(row('qty','','min'))
         assert.throws(()=>readGuards(inspected,true),/重复/)
         assert.equal(nodes.get('#guard-settings').open,true)
-        assert.equal(nodes.get('#advanced').open,true)
+        assert.notEqual(nodes.get('#advanced')?.open,true)
         assert.deepEqual(readGuards(locked,true),{guards,searchGuards})
         assert.deepEqual(initialTargets(inspected),[])
         assert.deepEqual(initialTargets({...inspected,config:{...inspected.config,evaluator:''}}),[])

@@ -44,11 +44,12 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
         nodes['#limit'].value=2
         configure(search)
         const [basic,advanced]=root.innerHTML.split('id="advanced"')
-        for (const id of ['seconds','limit']) assert.ok(basic.includes('id="'+id+'"'))
+        for (const id of ['seconds','limit','target','patience']) assert.ok(basic.includes('id="'+id+'"'))
         assert.doesNotMatch(root.innerHTML,/data-preset|搜索强度|搜索方式/)
         assert.ok(advanced.includes('id="iterations"'))
-        assert.ok(basic.includes('id="target"'))
-        assert.doesNotMatch(advanced,/data-preset|id="target"/)
+        assert.match(basic,/停止条件.*任一满足即停/)
+        assert.match(basic,/模型调用上限（含失败）/)
+        assert.doesNotMatch(advanced,/data-preset|停止条件|id="target"|id="patience"/)
         assert.doesNotMatch(basic,/solverSeconds|id="iterations"/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/单次求解/)
         nodes['#seconds'].value=360
@@ -60,7 +61,7 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
         assert.equal(nodes['#solverSeconds'].value,1)
         assert.deepEqual(strategyInput(),{...search.presets.quick,iterations:2,patience:0,migrationInterval:2,
           islands:1,population:3,archive:1,migrationRate:0,seconds:360,target:0})
-        assert.match(nodes['#attempt-hint'].textContent,/最多 2 轮.*失败也计次/)
+        assert.match(nodes['#attempt-hint'].textContent,/最多 2 轮有效迭代/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/50 轮/)
         nodes['#limit'].value=10
         nodes['#target'].value=''
@@ -86,7 +87,13 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
         events.input({target:nodes['#limit']})
         assert.equal(strategyInput().iterations,4)
         assert.equal(strategyInput().patience,1)
-        assert.match(nodes['#attempt-hint'].textContent,/目标 4 轮.*最多 2 轮/)
+        assert.match(nodes['#attempt-hint'].textContent,/单独设置 4 轮.*最多 2 轮/)
+        assert.match(nodes['#attempt-hint'].textContent,/连续 1 轮有效迭代未改善即停/)
+        nodes['#iterations'].value=''
+        nodes['#patience'].value=''
+        events.input({target:nodes['#iterations']})
+        assert.equal(strategyInput().iterations,2)
+        assert.equal(strategyInput().patience,0)
         configureSolve(5)
         assert.equal(nodes['#solverSeconds'].value,5)
         assert.equal(nodes['#solve-settings'].hidden,false)
@@ -103,7 +110,7 @@ def test_estimate_and_real_stops_are_visible_before_authorization():
           baseline:{score:3,valid:true},preflight:{durationMs:2200}}
         const html=confirmation(plan)
         for(const text of ['总预算 6 秒','调用上限 8 次','单次求解 ≤ 2 秒','目标 50 轮',
-          '最多 8 轮','估计可启动 3 轮','未计模型耗时','得分 ≤ 0','当前上限内不会触发连续未改善早停','到时完成当前轮后停止']){
+          '最多 8 轮','估计可启动 3 轮','未计模型耗时','目标值 ≤ 0','当前上限内不会触发连续未改善早停','到时完成当前轮后停止']){
           assert.ok(html.includes(text),text)
         }
         assert.doesNotMatch(html,/连续 12 轮未改善即早停/)
@@ -152,7 +159,7 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
           nodes['#'+name]={id:name,value:'',get valueAsNumber(){return Number(this.value)},
             classList:{toggle(){}}}
         }
-        const label=nodes['#target'].parentElement={firstChild:{}}
+        const operator=nodes['#target-operator']={textContent:''}
         nodes['#limit'].value=2
         configure(search)
         events['strategy:project']({detail:{settings:{objective:'totalDistance',limit:2000,maxCalls:2000,
@@ -163,13 +170,18 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         assert.equal(strategyInput().iterations,600)
         assert.equal(strategyInput().patience,0)
         assert.equal(strategyInput().seconds,3600)
-        assert.equal(label.firstChild.textContent,'目标配送总距离')
-        assert.match(nodes['#attempt-hint'].textContent,/最多 600 轮.*失败也计次.*搜索时限/)
+        events['strategy:direction']({detail:{direction:'min'}})
+        assert.equal(operator.textContent,'≤')
+        assert.doesNotMatch(nodes['#strategy'].innerHTML,/目标配送总距离/)
+        assert.match(nodes['#attempt-hint'].textContent,/受有效迭代硬上限限制.*最多 600 轮.*搜索时限/)
         events['strategy:project']({detail:{}})
         assert.equal(nodes['#limit'].max,search.maxCalls)
         assert.equal(nodes['#limit'].value,2)
         assert.equal(strategyInput().iterations,2)
-        assert.equal(label.firstChild.textContent,'目标函数值')
+        events['strategy:direction']({detail:{direction:'max'}})
+        assert.equal(operator.textContent,'≥')
+        events['strategy:direction']({detail:{direction:null}})
+        assert.equal(operator.textContent,'')
     """)
 
 

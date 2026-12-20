@@ -297,3 +297,52 @@ def test_dedicated_runner_has_an_independent_launch_gate(tmp_path, monkeypatch, 
     launched = start(app, prepared)
     app.projects.worker.join()
     assert app.projects.folder(launched["id"]).is_dir()
+
+
+def test_tab_scoped_tickets_and_restart_recovery(tmp_path, monkeypatch):
+    app = workspace(tmp_path)
+    origin = {"draftId": "a" * 32, "files": FILES}
+    inputs = inspect(app)
+    meta = app.write("/api/projects/inspect", origin)
+    first = inputs | {"draftId": origin["draftId"]}
+    examples = [POSITIVE, NEGATIVE]
+    assert selftest(app, first, *examples)["status"] == "passed"
+    other = {"draftId": "b" * 32, "files": FILES}
+    second = app.write("/api/projects/inspect", other)
+    approved = plan(app, first, examples=examples)
+    assert not approved["selftestGate"]["blocked"]
+    peer = inputs | {"snapshot": second["snapshot"], "draftId": other["draftId"]}
+    assert selftest(app, peer, *examples)["status"] == "passed"
+    assert not plan(app, peer, examples=examples)["selftestGate"]["blocked"]
+    assert selftest(app, peer, FAIL, NEGATIVE)["status"] == "failed"
+    assert plan(app, peer, examples=[FAIL, NEGATIVE])["selftestGate"]["blocked"]
+    app.write("/api/projects/inspect", other)
+    monkeypatch.setattr(app.projects, "execute", lambda *_: None)
+    start(app, approved)
+    app.projects.worker.join()
+    app.close()
+
+    app = workspace(tmp_path)
+    with pytest.raises(Problem, match="草稿已过期") as expired:
+        plan(app, first)
+    assert expired.value.status == 410
+    with pytest.raises(Problem, match="计划失效"):
+        start(app, approved)
+    restore = origin | {"restore": meta["draftStamp"]}
+    with pytest.raises(Problem, match="有变化"):
+        app.write(
+            "/api/projects/inspect", restore | {"files": FILES | {"dev.json": "[]"}}
+        )
+    with pytest.raises(Problem, match="草稿已过期"):
+        plan(app, first)
+    assert (
+        app.write("/api/projects/inspect", restore)["draftStamp"] == meta["draftStamp"]
+    )
+    assert plan(app, first, examples=examples)["selftestGate"]["blocked"]
+    assert selftest(app, first, *examples)["status"] == "passed"
+    fresh = plan(app, first, examples=examples)
+    assert not fresh["selftestGate"]["blocked"]
+    assert fresh["ticket"] != approved["ticket"]
+    with pytest.raises(Problem, match="计划失效"):
+        start(app, approved)
+    app.close()

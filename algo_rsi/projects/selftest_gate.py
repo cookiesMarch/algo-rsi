@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+from collections import OrderedDict
 from contextlib import contextmanager
 from stat import S_ISREG
 from uuid import uuid4
@@ -54,6 +55,7 @@ def _view(status):
 class Gate:
     def __init__(self, data):
         self.root = data / "project-selftests"
+        self._latest = OrderedDict()
 
     def _key(self, files, config, dedicated):
         # Replacing the judge must not clear verification for this solver.
@@ -107,10 +109,29 @@ class Gate:
             return None
         return state
 
-    def read(self, files, config, binding, examples_sha=None, *, dedicated=False):
+    def read(
+        self,
+        files,
+        config,
+        binding,
+        examples_sha=None,
+        *,
+        dedicated=False,
+        draft=None,
+    ):
         if self.root.is_symlink():
             return _view("error"), None
-        state = self._read(self._key(files, config, dedicated))
+        key = self._key(files, config, dedicated)
+        state = self._read(key)
+        # A completed self-test in a sibling tab does not replace this tab's
+        # own proof. A restart, external writer or corrupt file still fails closed.
+        if (
+            draft is not None
+            and key in draft
+            and state
+            and self._latest.get(key) == state
+        ):
+            state = draft[key]
         if state is None:
             return _view("error"), None
         if not state:
@@ -137,22 +158,32 @@ class Gate:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield self.root / (key + ".json")
 
-    def run(self, files, config, binding, examples):
+    def run(self, files, config, binding, examples, *, draft=None):
         examples_sha = self.examples_sha(files, config, examples)
         if selftest.timed.matches(files, config):
             result = selftest.run(files, config, examples)
             gate, _ = self.read(files, config, binding, dedicated=True)
             return result | {"selftestGate": gate}
         with self.locked(files, config) as path:
+
+            def record(data):
+                save(path, data)
+                if draft is not None:
+                    draft[path.stem] = data
+                    self._latest[path.stem] = data
+                    self._latest.move_to_end(path.stem)
+                    if len(self._latest) > 128:
+                        self._latest.popitem(last=False)
+
             if not examples:
                 result = selftest.run(files, config, examples)
-                gate, evidence = self.read(files, config, binding)
+                gate, evidence = self.read(files, config, binding, draft=draft)
                 if (
                     evidence
                     and evidence["status"] == "passed"
                     and evidence["binding"] == binding
                 ):
-                    save(path, evidence | {"status": "stale"})
+                    record(evidence | {"status": "stale"})
                     gate = _view("stale")
                 return result | {"selftestGate": gate}
             evidence = {
@@ -162,12 +193,12 @@ class Gate:
             }
             # A process that exits or raises before completing the self-test
             # leaves no usable pass for the previous plan.
-            save(path, evidence | {"status": "running"})
+            record(evidence | {"status": "running"})
             try:
                 result = selftest.run(files, config, examples)
             except (ValueError, OSError):
-                save(path, evidence | {"status": "error"})
+                record(evidence | {"status": "error"})
                 raise
             status = result["status"]
-            save(path, evidence | {"status": status})
+            record(evidence | {"status": status})
             return result | {"selftestGate": _view(status)}

@@ -44,7 +44,9 @@ def fake_solve(case, source, *, vehicle_cap, deadline):
     )
 
 
-@pytest.mark.parametrize("mode", ["legacy", "quality", "adaptive", "parallel"])
+@pytest.mark.parametrize(
+    "mode", ["legacy", "quality", "adaptive", "parallel", "narrow"]
+)
 def test_native_sampler_through_worker_and_mock_cli(tmp_path, monkeypatch, mode):
     parallel = mode == "parallel"
     if parallel:
@@ -52,6 +54,8 @@ def test_native_sampler_through_worker_and_mock_cli(tmp_path, monkeypatch, mode)
     else:
         monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "1")
     files, cfg = gh_e._reference()
+    if mode == "narrow":
+        cfg = cfg | {"targets": ["policy.py#function:parameters"]}
     placeholder = json.dumps([{"case": "NEVER_OPEN"}])
     files = files | {cfg["test"]: placeholder}
     monkeypatch.setattr(gh_e, "PROJECT_SHA", digest(files))
@@ -107,6 +111,10 @@ elif label == "P02":
 else:
     edits = [{"region":"policy.py#module","before":"return 32, 10, 40, 1","after":"return 35, 10, 40, 1"}]
 response = {"hypothesis": "离线测试调整初始流程" if label=="P01" else "离线测试调整参数", "edits": edits}
+if "policy.py#function:parameters" in prompt:
+    del response["edits"]
+    response["changes"] = {"policy.py#function:parameters":
+        "def parameters(customers, mean_window):\n    return %d, 10, 40, 1\n" % (32 + int(label[1:]))}
 if "researchContext" in experiment:
     memories=experiment["researchContext"]["memories"]
     if label=="P01":
@@ -128,7 +136,7 @@ for event in (
     quality_search = mode != "legacy"
     if quality_search:
         strategy |= {"qualitySearch": True}
-    adaptive = mode in ("adaptive", "parallel")
+    adaptive = mode in ("adaptive", "parallel", "narrow")
     if adaptive:
         # A seeded first task different from the historical fixed opening.
         strategy |= {"searchMode": "adaptive", "seed": 7}
@@ -151,6 +159,34 @@ for event in (
 
     asyncio.run(trial.run(admit, lambda: None))
     assert record["stopReason"] == "calls" and record["selected"] == "P00"
+    if mode == "narrow":
+        assert len(record["events"]) == 8
+        assert (tmp_path / "P01").read_text() == plan["promptPreview"]
+        assert any(e["referenceIds"] for e in record["events"])
+        assert any(e["explorationType"] == "independent" for e in record["events"])
+        for event in record["events"]:
+            version = history.select(folder, record, event["id"])
+            sent = (tmp_path / event["id"]).read_text()
+            assert sent == version["receipt"]["prompt"]
+            assert "policy.py#function:parameters" in sent
+            assert not any(
+                hidden in sent
+                for hidden in (
+                    "policy.py#module",
+                    "operators.py#module",
+                    "algorithm.py#module",
+                    "def construct(",
+                    "class Run",
+                    "NEVER_OPEN",
+                )
+            )
+            if event["explorationType"] == "independent":
+                assert "def parameters(customers, mean_window): ..." in sent
+                assert "10, 40, 1" not in sent
+            assert event["verdict"] == "tie"
+            assert version["sources"].keys() == {"policy.py"}
+        assert search.verify(folder) == {"verified": True}
+        return
     a, b, c = record["events"][:3]
     assert [e["verdict"] for e in record["events"][:3]] == [
         "tie",

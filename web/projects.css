@@ -150,7 +150,7 @@ body:has(#assistant:not([hidden]) .intake) #review-import { display:none }
 #import-location { padding:var(--gap); overflow:hidden }
 #import-location pre { overflow:auto; padding:12px; background:var(--wash); line-height:1.8 }
 #import-location mark { background:#ffe0d1 }
-#advanced #solve-settings:not([hidden]) { display:block; margin:10px 0 }
+#run-settings #solve-settings:not([hidden]) { display:block; margin:10px 0 }
 #local-intent button { padding:8px; margin:4px 3px 0 0; font-size:13px }
 #local-intent textarea { width:100%; margin-bottom:9px }
 #local-intent select { margin-block:5px; max-width:100% }

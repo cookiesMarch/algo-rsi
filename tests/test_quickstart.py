@@ -29,6 +29,7 @@ def test_checked_in_quickstart_matches_original_project_and_budget(
     assert settings == json.loads(raw_budget)
     assert settings["strategy"]["seconds"] == seconds
     assert settings["limit"] == limit
+    assert "iterations" not in settings["strategy"]
     assert quickstart.unwrap(upstream) == (upstream, None)
     assert quickstart.BUDGET_FILE in package
 

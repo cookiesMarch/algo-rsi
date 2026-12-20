@@ -54,7 +54,6 @@
               <details id="constraint-options"><summary>软约束</summary>
                 <textarea id="soft" aria-label="软约束" rows="2" maxlength="1000"></textarea>
               </details>
-              <small id="solve-settings" hidden>项目固定每次求解上限 <output id="solverSeconds"></output> 秒</small>
             </div>
             <div class="settings budgets" id="definition-rules">
               <div id="business-guards" hidden></div>
@@ -72,6 +71,9 @@
                   <div id="dataset-options"></div>
                 </div>
               </details>
+              <details id="run-settings" hidden><summary>运行条件</summary>
+                <small id="solve-settings" hidden>项目固定每次求解上限 <output id="solverSeconds"></output> 秒</small>
+              </details>
               <small id="waived-check" hidden>已确认无需检查，可在 AI 实验设计师中修改。</small>
               <small id="score-rule" role="status" hidden></small>
               <label id="score-choice" hidden>优化方向<select id="direction" aria-describedby="score-rule">
@@ -79,7 +81,7 @@
               </select></label>
 
               <div id="guard-hint" role="status" hidden></div>
-              <details id="guard-settings"><summary>编辑保护指标 <span id="guard-count"></span></summary>
+              <details id="guard-settings"><summary>评测规则 · 保护指标 <span id="guard-count"></span></summary>
                 <div id="guards"></div>
                 <button type="button" class="link" data-act="add">添加指标</button>
                 <small>搜索和独立复评分别与各自数据上的原始基线比较。</small>
@@ -87,7 +89,7 @@
               </details>
             </div>
             <div id="scope">
-              <div class="line"><h2>可进化范围</h2><small id="file-count"></small></div>
+              <div class="line"><h2>可进化范围</h2><button type="button" id="reset-targets" class="link" data-act="reset-targets" hidden>恢复原范围</button><small id="file-count"></small></div>
               <div id="selection"></div>
               <details id="scope-options">
                 <summary>选择代码范围</summary>

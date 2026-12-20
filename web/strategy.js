@@ -2,8 +2,8 @@ import {h} from './ui.js'
 import {isNativeStudy,studyScoreLabel} from './gh-results.js'
 
 const labels = {
-  iterations:'有效迭代上限', patience:'连续未改善轮数', seconds:'搜索总时长（秒）',
-  target:'目标函数值', islands:'岛屿数', population:'种群容量', archive:'精英容量',
+  iterations:'有效迭代上限', patience:'连续未改善轮数', seconds:'运行时长上限（秒）',
+  target:'目标值', islands:'岛屿数', population:'种群容量', archive:'精英容量',
   bins:'特征分箱', exploration:'探索 %', exploitation:'精英利用 %', weighted:'加权采样 %',
   migrationInterval:'迁移间隔（代）', migrationRate:'迁移比例 %', seed:'随机种子'
 }
@@ -19,7 +19,7 @@ const populationFields=['islands','population','archive','migrationInterval','mi
 const reasons = {
   insufficient_time:'剩余预算不足以完成一轮提案与完整求解',
   calls:'达到调用上限', iterations:'达到有效迭代目标', patience:'连续未改善',
-  target:'达到目标分', time:'达到时间上限', manual:'手动停止', quota:'模型额度不足',
+  target:'达到目标值', time:'达到时间上限', manual:'手动停止', quota:'模型额度不足',
   auth:'模型授权失败', timeout:'模型请求超时', engine_error:'本地调度失败',
   unavailable:'模型不可用', cli_error:'本机模型命令失败', invalid_events:'无法核实模型回执',
   tool_use:'模型请求了未授权的工具', output_limit:'输出超过限制'
@@ -38,9 +38,22 @@ function initialMode(strategy={}) {
   return {flags:Object.keys(flags).length?flags:adaptiveMode,notice}
 }
 
+const comparison = direction => direction==='min'?'≤':direction==='max'?'≥':''
+
+function effectiveIterations(cap) {
+  const input=field('iterations')
+  return input.value===''?Math.min(cap,Number(input.max)):input.valueAsNumber
+}
+
 function values() {
-  return Object.fromEntries(Object.keys(labels).map(k=>
-    [k,k==='target' && field(k).value==='' ? null : field(k).valueAsNumber]))
+  const strategy=Object.fromEntries(Object.keys(labels).map(key=>{
+    const input=field(key)
+    return [key,input.valueAsNumber]
+  }))
+  strategy.iterations=effectiveIterations(field('limit').valueAsNumber)
+  if (field('target').value==='') strategy.target=null
+  if (field('patience').value==='') strategy.patience=0
+  return strategy
 }
 
 export function strategyInput() {
@@ -61,9 +74,15 @@ export function strategyInput() {
 
 function entry(key, bounds) {
   const [low,high] = bounds[key] ?? []
-  return `<label>${labels[key]}${key==='seconds'?'<span class="budget-unit">0 不限</span>':''}<input type="number" id="${key}"
-    ${key==='target'?'step="any" placeholder="选填"':
-      `inputmode="numeric" min="${low}" max="${high}" step="1" required`}></label>`
+  const note={
+    seconds:'<span class="budget-unit" id="seconds-zero">0 不限</span>',
+    target:'<span class="budget-unit" id="target-operator"></span>',
+    patience:'<span class="budget-unit">0 关闭</span>',
+  }[key]??''
+  const options=key==='target'?'step="any" placeholder="选填"':
+    `inputmode="numeric" min="${low}" max="${high}" step="1"${key==='iterations'?
+      ' placeholder="跟随调用上限"':key==='patience'?'':' required'}`
+  return `<label>${labels[key]}${note}<input type="number" id="${key}" ${options}></label>`
 }
 
 // The evaluator or the sandbox sets this limit. Never use form data to raise it.
@@ -113,24 +132,24 @@ function populationSummary(s) {
 export function configure({bounds,maxCalls}) {
   const el=field('strategy')
   const entries = keys=>keys.map(key=>entry(key,bounds)).join('')
-  el.innerHTML = `<div class="strategy-head"><h2>搜索预算</h2></div>
+  el.innerHTML = `<div class="strategy-head"><h2>停止条件</h2><small>任一满足即停</small></div>
     <div class="strategy-row" id="budget-fields">
       ${entry('seconds',bounds)}
-      <label>模型调用上限（次）<input id="limit" type="number" required min="1" max="${maxCalls}" value="2" step="1" inputmode="numeric" aria-describedby="attempt-hint"></label>
+      <label>模型调用上限（含失败）<input id="limit" type="number" required min="1" max="${maxCalls}" value="2" step="1" inputmode="numeric" aria-describedby="attempt-hint"></label>
       ${entry('target',bounds)}
+      ${entry('patience',bounds)}
     </div>
     <div id="attempt-hint" role="status"></div>
     <details id="advanced"><summary>高级配置</summary>
       <small id="preview"></small>
-      <h3>停止条件</h3>
-      <div class="strategy-grid">${entries(['iterations','patience'])}</div>
-      <small>连续未改善轮数填 0 表示关闭早停。无效提案不计入有效迭代。</small>
+      <div class="strategy-grid" id="iteration-setting">${entry('iterations',bounds)}</div>
       <h3>种群与精英</h3><div class="strategy-grid">${entries(['islands','population','archive','bins'])}</div>
       <h3>亲本采样<span id="proportions"></span></h3><div class="strategy-grid">${entries(['exploration','exploitation','weighted'])}</div>
       <h3>迁移与复现</h3><div class="strategy-grid">${entries(['migrationInterval','migrationRate','seed'])}</div>
       <small>迁移比例填 0 表示关闭。种子控制本地采样，模型返回的代码可能不同。</small>
     </details>`
   let project=null
+  field('iterations').max=bounds.iterations[1]
   const overrides=new Set()
   const defaults={seconds:0,target:null,bins:10,exploration:25,exploitation:65,weighted:10,seed:42}
   function reset() {
@@ -141,20 +160,18 @@ export function configure({bounds,maxCalls}) {
     // Imported strategies are input to a new draft, never an authorization.
     const fresh=!project || (project.imported && !project.reused && project.limit===undefined)
     field('limit').value=fresh?2:(project.limit??'')
-    const initial=project?.imported || project?.quickstart?project.strategy:null
+    const initial=project?.imported || project?.quickstart || project?.reused?project.strategy:null
     projectModes.set(el,initialMode(initial??{}))
     field('patience').value=initial?.patience??0
-    for (const key of ['iterations',...populationFields]) {
+    field('iterations').value=initial?.iterations??''
+    for (const key of populationFields) {
       field(key).value=initial?.[key]??''
       if (initial?.[key]!=null) overrides.add(key)
     }
     update()
   }
   function derive(cap) {
-    if (!overrides.has('iterations')) {
-      field('iterations').value=Math.min(cap,project?.maxIterations??bounds.iterations[1])
-    }
-    const iterations=field('iterations').valueAsNumber
+    const iterations=effectiveIterations(cap)
     const rounds=Math.min(cap,iterations)
     if (!Number.isInteger(rounds) || rounds<1) return
     const manual=Object.fromEntries([...overrides].map(k=>[k,field(k).valueAsNumber]))
@@ -173,7 +190,7 @@ export function configure({bounds,maxCalls}) {
   function update(event) {
     const cap=field('limit').valueAsNumber
     const id=event?.target?.id
-    if (id==='iterations' || populationFields.includes(id)) overrides.add(id)
+    if (populationFields.includes(id)) overrides.add(id)
     const capLimit=project?.maxCalls??maxCalls
     const valid=cap>=1 && cap<=capLimit && Number.isInteger(cap)
     if (valid) derive(cap)
@@ -182,17 +199,19 @@ export function configure({bounds,maxCalls}) {
     field('proportions').textContent = '合计 '+(Number.isFinite(total)?total+'%':'—')
     field('proportions').classList.toggle('warn',total!==100)
     const hint=field('attempt-hint')
-    hint.classList.toggle('budget-limited',!valid || cap<s.iterations)
+    const iterationLimit=Number(field('iterations').max)
+    const validIterations=Number.isInteger(s.iterations) && s.iterations>=1 && s.iterations<=iterationLimit
+    hint.classList.toggle('budget-limited',!valid || !validIterations || cap!==s.iterations)
     const max=Math.min(cap,s.iterations)
-    const rounds=valid && Number.isInteger(s.iterations) && s.iterations>0
-      ? cap<s.iterations ? `目标 ${s.iterations} 轮，受调用上限限制，最多 ${max} 轮。` :
-        `最多 ${max} 轮。` : ''
+    const explicit=field('iterations').value!==''
+    const iterationNote=explicit?`单独设置 ${s.iterations} 轮，`:cap>s.iterations?'受有效迭代硬上限限制，':''
+    const rounds=validIterations?`${iterationNote}最多 ${max} 轮有效迭代。`:
+      `有效迭代上限请输入 1–${iterationLimit} 的整数。`
     const solve=Number(field('solverSeconds')?.value)
     const details=[
-      '失败也计次。',
-      usablePatience(s,max)?`连续 ${s.patience} 轮未改善即早停。`:'',
+      usablePatience(s,max)?`连续 ${s.patience} 轮有效迭代未改善即停。`:
+        s.patience>0?'当前上限内不会触发连续未改善早停。':'',
       reservation(s.seconds,solve)||(s.seconds>0?(el.dataset?.qualitySearch!=null?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
-      s.target!=null?`达标分 ${s.target}。`:'',
     ]
     const modeNotice=projectModes.get(el)?.notice??''
     hint.textContent=(valid ? rounds+details.join('') :
@@ -204,9 +223,6 @@ export function configure({bounds,maxCalls}) {
     // Applying a designer edit re-inspects the same project without its local
     // budget file. Preserve all typed fields while refreshing execution caps.
     project=settings??null
-    const target=field('target')
-    const targetLabel=target.parentElement?.firstChild
-    if (targetLabel) targetLabel.textContent=project?.objective==='totalDistance'?'目标配送总距离':labels.target
     field('limit').max=settings?.maxCalls??maxCalls
     field('iterations').max=settings?.maxIterations??bounds.iterations[1]
     const registered=!!settings?.registered || !!settings && !settings.reused && !settings.imported
@@ -214,6 +230,9 @@ export function configure({bounds,maxCalls}) {
     field('seconds').min=registered?1:bounds.seconds[0]
     if (editing) update()
     else reset()
+  })
+  el.addEventListener('strategy:direction',({detail})=>{
+    field('target-operator').textContent=comparison(detail?.direction)
   })
   el.addEventListener('input',update)
   el.addEventListener('strategy:solve',update)
@@ -238,7 +257,7 @@ function estimate(inputs,plan) {
   const reached=hasGoal && Number.isFinite(score) &&
     (direction==='min'?score<=s.target:direction==='max' && score>=s.target)
   const early=[]
-  if (hasGoal) early.push(studyScoreLabel(plan.study,'得分')+' '+(direction==='min'?'≤':'≥')+' '+s.target)
+  if (hasGoal) early.push([studyScoreLabel(plan.study,'目标值'),comparison(direction),s.target].filter(value=>value!=='').join(' '))
   if (usablePatience(s,max)) early.push('连续 '+s.patience+' 轮未改善')
   const earlyStop=early.length?early.join(' 或 ')+'即早停。':''
   const limits=limit<s.iterations
@@ -253,7 +272,7 @@ function estimate(inputs,plan) {
     const cost=ms<1000?ms+' ms':Number((ms/1000).toFixed(2))+' 秒'
     forecast=`按基线耗时 ${cost} 估计可启动 ${count} 轮，未计模型耗时。`
   }
-  const overview=reached?`基线已达标（${direction==='min'?'≤':'≥'} ${s.target}），预计 0 轮，不发起提案。`:limits
+  const overview=reached?`基线已达标（${comparison(direction)} ${s.target}），预计 0 轮，不发起提案。`:limits
   const runsToDeadline=isNativeStudy(plan.study) || ['native','adaptive'].includes(s.searchMode)
   const timing=reserve||(s.seconds?(runsToDeadline?'超时未完成的提案不参与选优。':'到时完成当前轮后停止。'):'')
   const notes=reached?'':forecast+earlyStop+timing+
@@ -287,7 +306,7 @@ export function summary(inputs,plan=null) {
   }
   if (plan && config && s.searchMode==='adaptive') {
     const original=plan.originalStrategy
-    if (original && original.iterations!==s.iterations) {
+    if (Number.isInteger(original?.iterations) && original.iterations!==s.iterations) {
       limits.push(`有效迭代上限 ${original.iterations} → ${s.iterations}`)
     }
     if (original?.patience && !s.patience) limits.push('已关闭连续未改善早停')
@@ -302,7 +321,7 @@ export function summary(inputs,plan=null) {
     ${allocation?`<p>${allocation}</p>`:''}
     ${plan?estimate(inputs,plan):''}
     <details><summary>策略参数</summary>
-    <dl>${Object.entries(labels).map(([key,label])=>`<div><dt>${key==='target'&&context.study?.objective==='totalDistance'?'目标配送总距离':label}</dt><dd>${h(displayValue(key,s[key]))}</dd></div>`).join('')}</dl>
+    <dl>${Object.entries(labels).map(([key,label])=>`<div><dt>${label}</dt><dd>${h(displayValue(key,s[key]))}</dd></div>`).join('')}</dl>
     </details></div>`
 }
 

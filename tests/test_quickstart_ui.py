@@ -10,11 +10,11 @@ def test_verified_starter_budgets_prefill_and_allow_edits():
         input=r"""
         import assert from 'node:assert/strict'
         import {readFileSync} from 'node:fs'
-        import {configure,strategyInput} from './web/strategy.js'
+        import {configure,strategyInput,summary} from './web/strategy.js'
 
         const load=name=>JSON.parse(readFileSync('examples/budgets/'+name+'.json','utf8'))
         const budgets=['circle','vrptw'].map(load)
-        const bounds=Object.fromEntries(Object.keys(budgets[0].strategy).map(k=>[k,[0,3600]]))
+        const bounds=Object.fromEntries([...Object.keys(budgets[0].strategy),'iterations'].map(k=>[k,[0,3600]]))
         const fields={}, events={}
         const field=id=>fields['#'+id]
         globalThis.document={querySelector:key=>fields[key]}
@@ -33,27 +33,38 @@ def test_verified_starter_budgets_prefill_and_allow_edits():
         for (const budget of budgets) {
           const settings={...budget,quickstart:true,maxCalls:100,maxIterations:100}
           open(settings)
-          assert.deepEqual(strategyInput(),budget.strategy)
+          assert.deepEqual(strategyInput(),{...budget.strategy,iterations:budget.limit})
           assert.equal(field('limit').valueAsNumber,budget.limit)
           assert.equal(field('limit').max,100)
           events['strategy:solve']({})
-          assert.deepEqual(strategyInput(),budget.strategy)
+          assert.deepEqual(strategyInput(),{...budget.strategy,iterations:budget.limit})
+          assert.equal(field('iterations').value,'')
+          const plan={config:{direction:budget.limit===60?'max':'min'},baseline:{score:1},limit:budget.limit,
+            strategy:strategyInput(),originalStrategy:budget.strategy}
+          assert.doesNotMatch(summary(plan,plan),/undefined|有效迭代上限 .* →/)
+          edit('limit',budget.limit+10)
+          assert.deepEqual(strategyInput(),{...budget.strategy,iterations:budget.limit+10})
           edit('limit',4)
-          edit('seconds',600)
+          edit('seconds',601)
           edit('population',17)
-          assert.deepEqual(strategyInput(),{...budget.strategy,seconds:600,population:17})
+          assert.deepEqual(strategyInput(),{...budget.strategy,seconds:601,population:17,iterations:4})
           assert.match(field('attempt-hint').textContent,/最多 4 轮/)
           open(structuredClone(settings),true)
           assert.equal(field('limit').valueAsNumber,4)
           assert.equal(strategyInput().population,17)
         }
 
-        const historical={...budgets[1].strategy,seconds:0,target:0,seed:0,migrationRate:0,
+        const historical={...budgets[1].strategy,iterations:40,seconds:0,target:0,seed:0,migrationRate:0,
           qualitySearch:false,followNewBest:false}
         delete historical.searchMode
         open({limit:5,strategy:historical,reused:true,imported:true})
         assert.deepEqual(strategyInput(),historical)
         assert.equal(field('limit').valueAsNumber,5)
+        edit('limit',50)
+        assert.equal(strategyInput().iterations,40)
+        assert.match(field('attempt-hint').textContent,/单独设置 40 轮/)
+        edit('iterations','')
+        assert.equal(strategyInput().iterations,50)
 
         open({limit:5,strategy:{seconds:0,qualitySearch:false},imported:true})
         assert.equal(strategyInput().qualitySearch,false)

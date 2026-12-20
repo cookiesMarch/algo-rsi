@@ -83,7 +83,8 @@ export function fileTree(files) {
 
 export function choices(meta, file, evaluator, chosen) {
   if (file===evaluator.split(':')[0]) return '固定评测器'
-  const choices=meta.targets.filter(t=>t.split('#')[0]===file)
+  const choices=(meta.allowedTargets??meta.targets).filter(t=>t.split('#')[0]===file)
+  if (!choices.length && meta.allowedTargets) return '只读'
   return choices.map(t=>{
     const [kind,name]=t.split('#')[1].split(':')
     const label=kind==='module'?'整个模块':(kind==='function'?'函数 ':'代码块 ')+name
