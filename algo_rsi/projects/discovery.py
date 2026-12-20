@@ -167,6 +167,11 @@ def _material(record, start, references, audit):
         "specialMethods": sorted(gh_e_child.SPECIALS),
         "baselineDistance": baseline["score"],
     }
+    if "business" in record:
+        # The registered solver contract below supplies the precise runner API.
+        experiment["problem"] = {
+            k: v for k, v in record["business"].items() if k != "interface"
+        }
     if autonomous and independent:
         experiment.update(
             objective=gh_e.OBJECTIVE,
@@ -352,7 +357,7 @@ def _render(material, parent, pool):
     return text, evidence
 
 
-def sample(record, start, parent, references):
+def sample(record, start, parent, references, *, read_regions=None):
     audit = {}
     material = _material(record, start, references, audit)
     if "sourcePolicy" in record:
@@ -365,7 +370,18 @@ def sample(record, start, parent, references):
                 "explorationType": material["experiment"]["explorationType"],
                 "referenceIds": [ref["id"] for ref in material["references"]],
             },
+            read_regions=read_regions,
         )
+        from . import dispatch_feedback
+
+        research = material["experiment"]["researchContext"]
+        if record.get("dispatchPolicy") == 1:
+            dispatch_feedback.reserve(
+                research,
+                material["references"],
+                record["qualityContext"]["referenceLimit"],
+            )
+        audit.update(dispatch_feedback.audit(research))
     prompt, evidence = _render(
         material, parent, {_sha(p.code): p.code for _, p in references}
     )
@@ -469,7 +485,15 @@ def project_sample(config, regions, references, context, **options):
     """Freeze metadata, render from local sources and grant only their hashes."""
     from . import worker
 
-    keys = ("description", "goal", "direction", "entry", "environment", "solverSeconds")
+    keys = (
+        "description",
+        "goal",
+        "direction",
+        "entry",
+        "environment",
+        "solverSeconds",
+        "business",
+    )
     material = {
         "definition": {key: config[key] for key in keys if key in config},
         "context": context,

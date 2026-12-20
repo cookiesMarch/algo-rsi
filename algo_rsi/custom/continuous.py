@@ -8,6 +8,8 @@ from sys import float_info
 
 from openevolve.config import DatabaseConfig
 from openevolve.database import Program, ProgramDatabase
+from openevolve.population import PopulationSnapshot
+from openevolve.selection import IslandSelectionContext
 
 from .islands import Search
 
@@ -125,6 +127,7 @@ class _Sample:
     inspirations: tuple[Program, ...]
     projected_weights: bool
     exchange_reference: str | None
+    placement: tuple[tuple[int, ...], str] | None = None
 
 
 class ContinuousSearch(Search):
@@ -144,6 +147,7 @@ class ContinuousSearch(Search):
         workers=1,
         asynchronous=False,
         exchange=False,
+        dispatch=False,
     ):
         super().__init__(
             strategy | {"searchMode": "native"},
@@ -158,12 +162,26 @@ class ContinuousSearch(Search):
         )
         self.workers = workers
         self.asynchronous = asynchronous
+        # Retain balanced native replacement for one or two islands: shifting
+        # a slot could leave the only other search direction without work.
+        self.island_selector = (
+            self._select_island if dispatch and len(self.islands) > 2 else None
+        )
+        self._placement: tuple[tuple[int, ...], str, int] | None = None
+        self._island_samples = [0] * len(self.islands)
+        self._followed_best = "P00"
+        self._deferred_island: int | None = None
+        self._migration_generation = 0
+        self._migrated_best = "P00"
+        if dispatch and len(self.islands) > 1 and self.migration_rate > 0:
+            self.population_strategy = replace(
+                self.population_strategy, migration_due=self._migration_due
+            )
         self._branches: dict[str, str] | None = {"P00": "P00"} if exchange else None
         self.before_sample = None
         self.completed = 0
         self.placements = {}
-        # 0.4.1 fills each island contiguously, then replaces the slot
-        # freed by each publication. Never choose the island here.
+        # OpenEvolve 0.4.1 retains this prefetch width with a custom selector.
         batch = min(workers * 2, request_limit or workers * 2)
         self.per_island = max(1, batch // len(self.islands))
         self.window = self.per_island * len(self.islands)
@@ -183,8 +201,72 @@ class ContinuousSearch(Search):
             self._branches[added] = added if parent == "P00" else self._branches[parent]
         return added
 
+    def _migration_due(self, state: PopulationSnapshot) -> bool:
+        # Keep the native per-island cadence on plateaus. A rising best may
+        # spread earlier once, then wait a full interval of accepted updates.
+        interval = state.migration_interval
+        if state.best_program_id != self._migrated_best:
+            threshold = interval if self._migration_generation else (interval + 1) // 2
+            return sum(state.generations) - self._migration_generation >= threshold
+        return max(state.generations) - state.last_migration_generation >= interval
+
+    def migrate_programs(self):
+        super().migrate_programs()
+        self._migration_generation = sum(self.island_generations)
+        self._migrated_best = self.best_program_id
+
+    def _select_island(self, context: IslandSelectionContext) -> int:
+        if self.before_sample:
+            self.before_sample()
+        return self.choose_island(context.iteration, context.pending_counts)
+
+    def choose_island(self, attempt: int, pending: tuple[int, ...]) -> int:
+        """Place a native slot, using the same pending state during replay."""
+        if attempt != self._submitted + 1 or self._placement is not None:
+            raise ValueError("out_of_order_island")
+        minimum = min(pending)
+        available = [i for i, count in enumerate(pending) if count == minimum]
+        balanced = min(
+            available, key=lambda island: (self._island_samples[island], island)
+        )
+        chosen = balanced
+        reason = "coverage" if self._island_samples[balanced] == 0 else "balanced"
+        best = self.best_program_id
+        if self._deferred_island is not None:
+            if self._deferred_island in available:
+                chosen = self._deferred_island
+            self._deferred_island = None
+            reason = "rebalance"
+        elif reason == "balanced" and best != self._followed_best:
+            copies = {
+                i for i, members in enumerate(self.islands) if f"{best}:{i}" in members
+            }
+            followup = [
+                i
+                for i, count in enumerate(pending)
+                if count <= minimum + 1
+                and self._island_samples[i] <= self._island_samples[balanced] + 1
+                and (i in copies or best in self.islands[i])
+            ]
+            if followup:
+                chosen = min(
+                    followup,
+                    key=lambda island: (
+                        island not in copies,
+                        pending[island],
+                        self._island_samples[island],
+                        island,
+                    ),
+                )
+                if chosen != balanced:
+                    self._deferred_island = balanced
+                reason = "newBest"
+                self._followed_best = best
+        self._placement = pending, reason, chosen
+        return chosen
+
     def island_for(self, attempt):
-        if self.asynchronous and attempt in self.placements:
+        if attempt in self.placements:
             return self.placements[attempt]
         return ((attempt - 1) % self.window) // self.per_island
 
@@ -192,7 +274,11 @@ class ContinuousSearch(Search):
         attempt = self._submitted + 1
         if self.before_sample:
             self.before_sample()
-        if self.asynchronous:
+        if self.island_selector is not None and (
+            self._placement is None or self._placement[2] != island_id
+        ):
+            raise ValueError("missing_island_selection")
+        if self.asynchronous or self.island_selector is not None:
             self.placements[attempt] = island_id
         elif island_id != self.island_for(attempt):
             raise ValueError("out_of_order_island")
@@ -226,7 +312,10 @@ class ContinuousSearch(Search):
             inspirations,
             projected_weights,
             exchange_reference,
+            self._placement[:2] if self._placement is not None else None,
         )
+        self._placement = None
+        self._island_samples[island_id] += 1
         self._submitted = attempt
         return parent, list(inspirations)
 
@@ -265,6 +354,12 @@ class ContinuousSearch(Search):
             if self._active_sample.projected_weights
             else None,
         )
+        if self._active_sample.placement is not None:
+            pending, reason = self._active_sample.placement
+            lineage["selectionEvidence"]["islandPlacement"] = {
+                "pending": list(pending),
+                "reason": reason,
+            }
         if self._branches is not None:
             parent = self.parent.id.split(":")[0]
             lineage["selectionEvidence"]["branch"] = (

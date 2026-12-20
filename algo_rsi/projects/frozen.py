@@ -71,7 +71,10 @@ def view(record, files):
 
 
 def _reference_text(cfg):
-    return any(_REFERENCE.search(str(cfg.get(k, ""))) for k in ("description", "goal"))
+    return any(
+        _REFERENCE.search(str(cfg.get(k, "")))
+        for k in ("description", "goal", *scope.DEFINITION_TEXT)
+    )
 
 
 def draft(record, files):

@@ -125,6 +125,7 @@ def prompt_parts(
         )
     check_model_text(
         [
+            *config.get("business", {}).values(),
             config["description"],
             config["goal"],
             config["entry"],
@@ -174,6 +175,8 @@ def prompt_parts(
 
         context = context | {"researchContext": research}
         explanation += directions_prompt() + "\n"
+        if config.get("business"):
+            explanation += "In research fields omit all numerals, source symbols and filenames.\n"
     dependencies = config.get("environment", {})
     if dependencies.get("protocol") == "uv-numeric-v1":
         packages = ", ".join(dependencies["dependencies"])
@@ -200,6 +203,7 @@ def prompt_parts(
         + explanation
     )
     data = {k: config[k] for k in ("description", "goal", "direction", "entry")}
+    data.update(config.get("business", {}))
     return system, data | dict(regions=regions, **context)
 
 

@@ -81,7 +81,7 @@ def test_exact_one_prompt_from_clean_home_and_no_tool_or_session(tmp_path, monke
         "--max-model-request-retries": "0",
         "--max-turns": "1",
         "-m": MODEL,
-        "-o": "json",
+        "-o": "stream-json",
     }.items():
         assert args[args.index(key) + 1] == expected
     assert json.loads(args[args.index("--mcp-config") + 1]) == {"mcpServers": {}}
@@ -127,6 +127,9 @@ def test_unknown_model_and_usage_not_invented(tmp_path):
         ({"error_code": 429}, "quota"),
         ({"result": "null"}, "invalid_response"),
         ({"modelUsage": {MODEL: {"webSearchRequests": 1}}}, "tool_use"),
+        ({"usage": {"server_tool_use": {"web_fetch_requests": 1}}}, "tool_use"),
+        ({"usage": {"server_tool_use": {"web_search_requests": 1}}}, "tool_use"),
+        ({"modelUsage": {MODEL: {"webFetchRequests": 1}}}, "tool_use"),
         ({"tool_calls": [{"type": "read"}]}, "tool_use"),
         ({"permission_denials": [{}]}, "tool_use"),
         ({"usage": {"input_tokens": -1}}, "invalid_events"),
@@ -280,3 +283,53 @@ assert (config/'.auth').resolve() == pathlib.Path({str(auth)!r})
     with pytest.raises(ValueError, match="认证"):
         list_models(cli(tmp_path, [MODEL]))
     single_call(tmp_path)
+
+
+def test_stream_selection_is_not_an_invented_actual_model(tmp_path):
+    frames = [
+        {"type": "system", "subtype": "init", "model": MODEL},
+        {
+            "type": "assistant",
+            "message": {
+                "model": "dfmodel",
+                "content": [{"type": "text", "text": "answer"}],
+            },
+        },
+        SUCCESS | {"modelUsage": {"dfmodel": {}}, "total_credits": 0.25},
+    ]
+
+    def receive(events):
+        payload = "\n".join(map(json.dumps, events))
+        return QoderAgent(MODEL, cli(tmp_path, payload)).request(PROMPT, json.loads)
+
+    receipt = receive(frames)
+    assert receipt["model"] is None and receipt["cli_selection"] == MODEL
+    assert receipt["usage_key"] == "dfmodel"
+    assert receipt["status"] == "ok"
+    assert receive(frames[1:])["status"] == "cli_error"
+    assert (
+        receive([frames[0] | {"model": "other"}, *frames[1:]])["status"] == "cli_error"
+    )
+    assert (
+        receive([*frames[:-1], frames[-1] | {"model": "dfmodel"}])["status"]
+        == "cli_error"
+    )
+    frames[1]["message"]["content"] = [{"type": "tool_use"}]
+    assert receive(frames)["status"] == "tool_use"
+
+
+def test_unicode_separator_is_data_not_a_new_frame():
+    value = "first\u2028second\u0085third"
+    raw = json.dumps(SUCCESS | {"result": value}, ensure_ascii=False)
+    assert qoder._result(raw, {}) == value
+
+
+def test_bounded_flash_thinking_keeps_other_models_unchanged(tmp_path):
+    receipt = QoderAgent("DeepSeek-Flash", cli(tmp_path)).request(PROMPT, json.loads)
+    assert receipt["status"] == "ok"
+    args = single_call(tmp_path)["argv"]
+    assert args[args.index("--thinking") + 1] == "disabled"
+    other = tmp_path / "other"
+    other.mkdir()
+    QoderAgent("Qwen4-Max", cli(other)).request(PROMPT, json.loads)
+    assert "--thinking" not in single_call(other)["argv"]

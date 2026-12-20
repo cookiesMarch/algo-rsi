@@ -55,13 +55,14 @@ def test_phased_search_discloses_budget_and_only_displays_recorded_decisions():
           qualityContext:{version:4,referenceLimit:4,referenceFormat:'mechanisms'}
         }
         const old={...plan,qualityContext:{...plan.qualityContext,version:3}}
-        for (const view of [planPage,confirmation,summary]) {
+        for (const view of [confirmation,summary]) {
           assert.match(view(plan),/广泛探索、深入优化、突破停滞和精细收敛/)
           assert.match(view(plan),/调用上限 4 次/)
           assert.doesNotMatch(view(plan),/每 20 次/)
           assert.match(view(old),/每 20 次/)
           assert.doesNotMatch(view(old),/精细收敛/)
         }
+        assert.match(planPage(plan),/data-act="authorize" >/)
         const inspect=(base,phaseDecision)=>{
           const record={...base,id:'example',mode:'codex',status:'completed',best:'P01',
             selected:'P01',events:[{id:'P01',parent:'P00',phase:'finished',verdict:'promoted',

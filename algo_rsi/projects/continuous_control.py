@@ -121,6 +121,10 @@ class Journal:
         event.update(commitOrder=self.db.completed, elapsed=elapsed)
         trial.elapsed = elapsed
         if not trial.replay:
+            # Linearize the target with the final dispatch check, before
+            # exposing this result. A granted task is not yet a request.
+            if not expired and trial.reason(self.db.completed, elapsed) == "target":
+                self.seal_dispatch()
             self.record["events"][i - 1] = event
             self.record.update(best=trial.best, elites=event["elites"])
             history.store(trial.folder, self.record)
@@ -282,13 +286,16 @@ class NativeJournal(Journal):
             self.lane,
         )
 
+    def seal_dispatch(self):
+        with lock(self.trial.folder / "snapshot.json"):
+            (self.folder / "closed").touch()
+
     async def close(self, error):
         trial = self.trial
         self.engine.request_shutdown()
         # Stop admission first. An already-started CLI owns a separate process
         # group; let its bounded request unwind before disposing of the pool.
-        with lock(trial.folder / "snapshot.json"):
-            (self.folder / "closed").touch()
+        self.seal_dispatch()
         for previous, _, start, prompt in self.active.values():
             path = self.folder / start["id"]
             until = monotonic() + 92
@@ -435,11 +442,15 @@ def replay(trial, requested):
     rows = record["events"]
     db = trial.search
     next_slot = 1
+    pending = [0] * len(db.islands)
 
     def sample(island):
         nonlocal next_slot
         if next_slot <= len(rows):
+            if db.island_selector is not None:
+                island = db.choose_island(next_slot, tuple(pending))
             db.sample_from_island(island, quality.POLICY["referenceLimit"])
+            pending[island] += 1
             next_slot += 1
 
     for slot in range(1, min(db.window, len(rows)) + 1):
@@ -479,7 +490,9 @@ def replay(trial, requested):
             i, receipt, event.get("evaluation"), event["elapsed"], expired=expired
         )
         check(digest(rebuilt) == digest(event))
-        sample(db.island_for(i))
+        island = db.island_for(i)
+        pending[island] -= 1
+        sample(island)
     check(not journal.active and submitted == len(rows))
     if "solveSlots" in record:
         spans = sorted(

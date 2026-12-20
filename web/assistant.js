@@ -127,8 +127,6 @@ const localActions=()=>button('apply','确认回填')+button('trial','确认并�
 
 function overview({config,strategy,limit,baseline,seconds},data) {
   const info=[
-    config.description && line('问题',config.description),
-    config.goal && line('目标',config.goal),
     line('评测',config.evaluator || '待定义'),
     line('开发集',config.development+(data?.count?' · '+data.count+' 例':'')),
     strategy && line('搜索总时限',strategy.seconds?strategy.seconds+' 秒':'不限'),
@@ -136,6 +134,10 @@ function overview({config,strategy,limit,baseline,seconds},data) {
     seconds && line('单次求解',seconds+' 秒'),
   ]
   const details=[
+    config.description && line('问题',config.description),
+    config.goal && line('目标',config.goal),
+    config.constraints && line('硬约束',config.constraints),
+    config.soft && line('软约束',config.soft),
     line('求解',config.entry),
     config.test && line('独立测试集',config.test+' · 仅本机'),
     strategy?.iterations && line('迭代',strategy.iterations+' 轮'),
@@ -673,10 +675,7 @@ async function act(key) {
     }
     else if (key==='accept-design') {
       if (!state.proposal || !state.proposalToken) throw Error('请先解决待确认的问题')
-      const markup=state.proposal.description+'\n硬约束：'+state.proposal.constraints+
-        (state.soft?'\n软约束：'+state.soft:'')
-      if (markup.length>1000) throw Error('问题、硬约束和软约束合计最多 1000 字，请在对话中精简方案')
-      state.acceptDefinition?.({...state.proposal,description:markup})
+      state.acceptDefinition?.({...state.proposal,soft:state.soft})
       const live=state.readCurrent?.()
       if (live) {
         state.config=live.config
@@ -859,7 +858,7 @@ async function prepare(input,callback,readCurrent,focus,acceptDefinition) {
   if (generation!==opening) return
   state={...prepared,key:JSON.stringify(input),callback,readCurrent,acceptDefinition,waived:checkMode==='waived',message:'',pending:null,
     page:'definition',read:[],sample:false,objective:'',upload:!!input.upload,config:input.config,
-    strategy:input.strategy,soft:prepared.knowledge.soft,
+    strategy:input.strategy,soft:input.config.soft??prepared.knowledge.soft,
     existingChecker:!!prepared.checker,designer:!input.upload&&!prepared.knowledge.evaluator,
     action:prepared.knowledge.evaluator?'reuse':'generate',scalarData:scalarDevelopment(input)}
   if (!input.config.targets.length) state.definition.targets=[]

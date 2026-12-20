@@ -120,13 +120,18 @@ def test_conversation_draft_and_review(conversation):
     assert draft["assistant"]["checker"] == CHECK
     assert (
         c["evaluator"] == "assistant_judge.py:evaluate"
-        and "integer >= 0" in c["description"]
+        and c["description"] == "Output an integer"
+        and c["constraints"] == "integer >= 0"
     )
     assert draft["files"]["test.json"] == '[{"never_for_prompt":4}]'
     scope.validate(draft["files"], c)
     for change in (
         {"targets": ["secret_module.py#module"]},
         {"goal": "changed"},
+        {"constraints": "changed"},
+        {"soft": "changed"},
+        {"interface": "changed"},
+        {"restrictions": "changed"},
         {"test": ""},
     ):
         with pytest.raises(ValueError, match="确认"):

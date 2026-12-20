@@ -1,4 +1,4 @@
-import {packingGap,signedPackingGap} from './curve.js'
+import {displayObjective,packingGap,signedPackingGap} from './curve.js'
 import {businessGuards,details,h,icon} from './ui.js'
 import {phasedSearch,summary} from './strategy.js'
 import {isNativeStudy,studyAlgorithm,studyScoreLabel} from './gh-results.js'
@@ -66,6 +66,14 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   }
   const known=proof?.version===1?proof:setup?.version===1?setup:null
   const status=known?.status
+  // A positive declaration describes this evaluation only. Keep it in
+  // details, without granting the status of an independently verified result.
+  if (record.config && known?.kind==='declared' && status==='passed' &&
+      checked && artifact.passed && evaluation.valid===true && !evaluation.searchGuard) {
+    const names=Array.isArray(artifact.checks)?artifact.checks.filter(v=>typeof v==='string'):[]
+    const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')+'以上为评测器报告，未单独复核。'
+    return {badge:'',detail:checkDetails({note},'reported')}
+  }
   const label=status==='waived'?'无需检查 · 已确认':status==='missing'?'未配置检查 · 可行性未验证':'可行性未验证'
   const declared=proof?.kind==='declared'||(!baseline && record.config && checked)
   const note=declared?'评测器自报'+((checked?artifact.passed:status==='passed')?'通过':'未通过')+'，尚未独立核实。':
@@ -155,7 +163,7 @@ export function candidateCheck(record,row) {
     (elapsed(b?.elapsed)?'<small>解首次出现于 '+h(elapsed(b.elapsed))+'</small>':'')+'</div>'
 }
 
-export function baselineReport(record,open=false,detail='') {
+export function baselineReport(record,open=false,detail='',solution='') {
   const {preflight,baseline,config,count,experiment}=record
   const params=record.inputs??record
   const bench=record.trustedBenchmark===true ? baseline.artifacts?.benchmark : null
@@ -172,16 +180,24 @@ export function baselineReport(record,open=false,detail='') {
   const entries=definition?[definition.entry,definition.evaluator]:['solve(case)','evaluate(case, result)']
   const checks=native?['本机运行环境','锁定文件','开发数据','原版路线复核']:
     ['依赖','入口','编译','求解','开发数据','评测器试跑']
+  const runLabel=record.study?.kind==='pyvrp'?'预检通过 · 已复用原版 5 秒基线':
+    native?'预检通过 · 已实测原版 5 秒基线':check.badge?'预检通过 · 基线已运行':'预检通过'
   const ran=measured && baseline.valid===true
   const status=ran
     ? '<ul class="preflight-steps" aria-label="运行预检">'+checks.map(k=>'<li>'+icon('check')+h(k)+'</li>').join('')+'</ul>'
     : baseline.valid===false?'<p class="warn">基线评测未通过。</p>':'<p class="note">这份记录没有保存预检计时。</p>'
-  return '<details class="preflight" '+(open?'open':'')+'><summary>基线报告 · P00 '+
-    (ran?'<span class="ok">预检通过 · '+(record.study?.kind==='pyvrp'?'已复用原版 5 秒基线':native?'已实测原版 5 秒基线':'基线已运行')+'</span>':'')+
-    check.badge+'</summary>'+status+facts([
+  const objective=displayObjective(record)
+  const scoreLabel=packing?'基线半径总和':objective.metric?objective.label:studyScoreLabel(record.study,'基线得分')
+  const score=objective.fmt(objective.read({evaluation:baseline}))
+  const direction=objective.direction==='min'?'越低越好':objective.direction==='max'?'越高越好':''
+  const runStatus=ran?'<span class="ok">'+runLabel+'</span>':''
+  return `<details class="preflight"${open?' open':''}><summary>基线报告 · P00</summary>
+    <div class="baseline-overview"><div><small>${h(scoreLabel)}</small><strong>${h(score)}</strong><small>${direction}</small></div>
+    <div>${runStatus}${check.badge}${!ran&&baseline.valid===false?'<p class="warn">基线评测未通过。</p>':''}</div></div>
+    ${!ran&&baseline.valid===false&&baseline.feedback?`<p class="warn">${h(baseline.feedback)}</p>`:''}
+    ${solution}${check.detail}
+    <details class="baseline-evidence"><summary>运行环境与评测明细</summary>${status}${facts([
       ['实例',instance],
-      [studyScoreLabel(record.study,packing?'基线半径总和':'基线得分'),
-        packing?baseline.metrics.radiusSum:baseline.score],
       ['距 BKS（%）',packing?packingGap(record,baseline):null],
       ['预检总耗时',time],
       ['初始算法',studyAlgorithm(record.study)],
@@ -191,10 +207,10 @@ export function baselineReport(record,open=false,detail='') {
       ['单次求解时限',record.study?record.study.seconds+' 秒':Number.isFinite(bench?.seconds)?bench.seconds+' 秒':config?(config.environment?.solverSeconds??config.solverSeconds??3)+' 秒':null],
       ['求解种子',record.study?.seed??bench?.seed],
       ['解首次出现',elapsed(bench?.elapsed)],
-      [record.study?.objective==='totalDistance'?'目标配送总距离':'达标即停',params.strategy?.target],['固定对照',bench?.target],
+      ['达标即停',params.strategy?.target],['固定对照',bench?.target],
       ['搜索种子',params.strategy?.seed],
       [record.mode==='offline'?'受控提案':'调用上限',params.limit!=null?params.limit+' 次':null],
-    ])+check.detail+detail+'</details>'
+    ])}${detail}</details></details>`
 }
 
 export function rules(config,plan) {
@@ -221,6 +237,7 @@ function holdout(plan) {
   if (!(config?config.test:testCount)) {
     if (config && (Object.keys(config.searchGuards??{}).length || Object.keys(config.guards??{}).length))
       return `<div class="note">${rules(config,plan)}</div>`
+    if (signedPackingGap(plan)) return '<p class="note">仅验证本次固定实例。</p>'
     return '<p class="note">单数据集 · 可下载实验最佳，泛化未验证。</p>'
   }
   const text=config?rules(config,plan):`独立测试集 ${h(testCount)} 例。总分须严格改善，任一例退化就保留基线。`
@@ -269,7 +286,9 @@ function qualityPreview(plan) {
   const autonomy=plan.qualityContext?.version===5?
     '<p>独立设计仅提供任务契约和必要上下文。其他任务可使用已授权的开发集约束余量与违反量，不发送原始解。</p>':''
   const archived=Number.isInteger(count)?`最多 ${count} 份参考版本`:'参考版本'
-  const source=`后续提案可发送${archived}的授权选区改动、版本来源、开发评分与精简历史反馈。`
+  const sync=plan.dispatchPolicy===1?'发送前可在上述名额内补入开发最佳相对父代的代码改动，并附匿名分例失败与首次合规提交耗时。':''
+  const spread=plan.dispatchPolicy===1&&plan.strategy.islands>1&&plan.strategy.migrationRate>0?'刷新最佳后可提前迁移。':''
+  const source=`后续提案可发送${archived}的授权选区改动、版本来源、开发评分与精简历史反馈。${sync}${spread}`
   const adaptive=plan.strategy.searchMode==='adaptive'
     ?'<p>独立设计可重写授权范围内的算法，仍须遵守接口、资源和硬约束。搜索记忆只引用本实验既往获准的开发集评测、重复和失败摘要。</p>':''
   return `<p>${h(source)}首轮以原版为亲本，后续参考由搜索选择。</p>`+adaptive+autonomy+research+
@@ -284,9 +303,6 @@ function studyFeedback(plan) {
 }
 
 function scopePreview(plan) {
-  if (plan.study?.algorithmMode!=='full') {
-    return studyFeedback(plan)+qualityPreview(plan)+proposalSendPreview(plan)+'<p>可修改源码</p>'+selection(plan)+proposalPreview(plan)
-  }
   const files=plan.config.targets.map(id=>id.split('#')[0])
   const interfaces=Object.keys(plan.proposalContext?.interfaces??{})
   return facts([
@@ -298,16 +314,30 @@ function scopePreview(plan) {
     ${selection(plan)}${proposalPreview(plan)}`
 }
 
+export function problemPresentation(record) {
+  const definition=record.experiment??record.config??record.inputs??{}
+  const config=record.config??definition
+  const business=record.business??{}
+  return Object.fromEntries(['description','goal','constraints','soft','interface','restrictions'].map(key=>[
+    key,[business[key],definition[key],config[key]].find(value=>typeof value==='string')??''
+  ]))
+}
+
 function definitionSummary(plan) {
-  const definition=plan.experiment??plan.config??plan.inputs
-  const entries=[['问题',definition.description],['硬约束',definition.constraints],['软约束',definition.soft]]
-  return `<details class="plan-definition" ${definition.constraints?'open':''}><summary>问题与约束</summary>
-    ${entries.filter(([,value])=>value).map(([label,value])=>`<p><b>${label}</b>　${h(value)}</p>`).join('')}
+  const view=problemPresentation(plan)
+  const rows=[['问题',view.description],['硬约束',view.constraints],['软约束',view.soft]]
+  const raw=plan.experiment??plan.config??plan.inputs
+  const original=[['问题',raw.description],['目标',raw.goal],['硬约束',raw.constraints],['软约束',raw.soft]]
+  const entries=items=>items.filter(([,value])=>value).map(([label,value])=>`<p><b>${label}</b> ${h(value)}</p>`).join('')
+  return `<details class="plan-definition"${view.constraints?' open':''}><summary>问题与约束</summary>
+    ${entries(rows)}
+    ${plan.business?`<details><summary>原始项目定义</summary>${entries(original)}</details>`:''}
   </details>`
 }
 
-function selftestSummary({selftestGate:gate,selftest}) {
-  if (!gate || gate.status==='untested') return ''
+function selftestSummary({config,selftestGate:gate,selftest}) {
+  if (!config && !gate) return ''
+  if (!gate || gate.status==='untested') return '<p class="note">评测器正反例自测尚未运行。</p>'
   const rows=gate.status===selftest?.status?selftest.rows:[]
   return `<details class="check-detail" ${gate.blocked?'open':''}>
     <summary>评测器自测 · ${h(gate.status==='passed'?'通过':'待处理')}</summary>
@@ -325,25 +355,28 @@ function concurrency(plan) {
 }
 
 // Display only the measured plan. Authorization is a separate, explicit action.
-export function prepared(plan, busy, detail) {
-  const config=plan.config??plan.inputs
+export function prepared(plan, busy, detail, solution) {
+  const config=plan.config
   const params=plan.inputs??plan
   const action=plan.config?'authorize':'confirm'
+  const targets=config?.targets??Object.keys(plan.preview??{})
+  const guards=config?businessGuards(config,plan):''
   const warning=!isNativeStudy(plan.study) && (plan.config?.test || plan.testCount) && (params.limit<2 || params.strategy?.iterations<2)
   const incomplete=missingProposalPreview(plan)
   const blocked=plan.selftestGate?.blocked===true
   return `<section class="plan-page">
-    <div class="heading"><div><h1>基线评测</h1><p>${h(config.goal)}</p></div>
+    <div class="heading"><h1>预检与基线</h1>
       <button type="button" class="secondary" data-act="edit">修改输入</button>
     </div>
-    ${baselineReport(plan,true,detail)}${selftestSummary(plan)}${definitionSummary(plan)}
-    <div class="plan-rules"><h2>提案范围</h2>${scopePreview(plan)}</div>
-    <div id="testInfo">${holdout(plan)}</div>
-    ${plan.datasetSha256?details('开发集 SHA-256',plan.datasetSha256):''}
-    <section class="authorization"><div><h2>进化策略 · ${config.direction==='min'?'越低越好':'越高越好'}</h2>
-      ${summary(params,plan)}${concurrency(plan)}
-      ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
-    </div>
+    ${selftestSummary(plan)}${baselineReport(plan,true,detail,solution)}
+    ${blocked&&problemPresentation(plan).constraints?definitionSummary(plan):''}
+    ${blocked?`<details><summary>当前预算</summary>${summary(params,plan)}</details>`:''}
+    ${targets.length||guards?`<details class="preflight-scope"><summary>改动边界与业务规则</summary>
+      ${targets.length?`<p>可修改 ${targets.map(id=>`<code>${h(id)}</code>`).join('、')}</p>`:''}
+      ${guards}</details>`:''}
+    ${incomplete?'<p class="warn">缺少首轮发送预览，请重新预检。</p>':''}
+    ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
+    <section class="authorization">
     <button type="button" class="primary" data-act="${action}" ${busy||incomplete||blocked?'disabled':''}>${busy?'已有实验运行中':plan.selftestGate?.status==='restricted'?'旧版仅支持本地预检':blocked?'自测通过后才能启动':'核对并启动进化'}</button>
     </section>
   </section>`
@@ -352,7 +385,7 @@ export function prepared(plan, busy, detail) {
 export function confirmation(plan) {
   const config=plan.config??plan.inputs
   const params=plan.inputs??plan
-  const definition=plan.experiment??config
+  const view=problemPresentation(plan)
   const full=plan.study?.algorithmMode==='full'
   const feedback=qualityEnabled(plan)?'状态和分数。触发搜索硬约束时可含违规标记和观测分数':
     plan.proposalContext?'状态和分数。触发搜索硬约束时可含指标名、实测值与限值':
@@ -362,13 +395,12 @@ export function confirmation(plan) {
     '方向、提案与亲本编号、剩余次数、亲本算法源码与得分，以及最近最多 8 条反馈（状态、分数和改进思路）。'
   const protectedData=full?'' : plan.study?
     '评测器、数据文件和其他评测产物留在本机。':'评测器、数据文件和评测产物留在本机。'
-  const name=signedPackingGap(plan)?(config.direction==='max'?' · 半径总和':' · BKS 差距（%）'):
-    plan.study?' · '+studyScoreLabel(plan.study):''
   const provider=plan.provider==='qoder'?'Qoder':'Codex'
-  return `<b>基线${name} ${h(plan.baseline.score)}，${config.direction==='min'?'越低越好':'越高越好'}。最多调用 ${provider} ${h(params.limit)} 次，失败计次。</b>
-    ${baselineReport(plan)}${summary(params,plan)}${concurrency(plan)}${holdout(plan)}
-    <h2>发送给 ${provider}</h2><p>${h(config.goal)}</p>
-    ${definition.constraints || definition.soft?definitionSummary(plan):`<p>${h(config.description)}</p>`}
+  return `<p>主分${config.direction==='min'?'越低越好':'越高越好'}。模型请求失败计次。</p>
+    ${summary(params,plan)||`<p>最多调用 ${provider} ${h(params.limit)} 次。</p>`}${concurrency(plan)}${holdout(plan)}
+    ${plan.datasetSha256?details('开发集 SHA-256',plan.datasetSha256):''}
+    <h2>发送给 ${provider}</h2><p>${h(view.goal)}</p>
+    ${view.constraints || view.soft || plan.business?definitionSummary(plan):`<p>${h(view.description)}</p>`}
     ${full?scopePreview(plan):`<p>${scope}</p>${studyFeedback(plan)}${qualityPreview(plan)}${proposalSendPreview(plan)}${selection(plan)}${proposalPreview(plan)}`}
     <p class="warn">${protectedData}请确认源码和反馈不含敏感信息。</p>`
 }

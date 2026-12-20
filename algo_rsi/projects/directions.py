@@ -155,7 +155,7 @@ def _development_cost(event: dict) -> dict:
     return costs
 
 
-def context(record: dict, start: dict) -> dict:
+def context(record: dict, start: dict, *, read_regions=None) -> dict:
     """Recall compact claims around the programs OpenEvolve sampled for this turn."""
     if start.get("explorationType") == "independent":
         return {"memories": []}
@@ -204,4 +204,9 @@ def context(record: dict, start: dict) -> dict:
         memories.append(row)
         if len(memories) == 5:
             break
-    return {"memories": memories}
+    result = {"memories": memories}
+    if record.get("dispatchPolicy") == 1 and read_regions:
+        from .dispatch_feedback import supplement
+
+        result.update(supplement(record, start, read_regions))
+    return result

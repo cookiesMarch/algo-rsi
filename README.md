@@ -35,7 +35,7 @@ uv run --frozen python -m algo_rsi.server --port 8812
 | [examples/quickstart/circle-packing](examples/quickstart/circle-packing/) | [2700 秒、60 次](examples/budgets/circle.json) | 12 次 | 仅 NumPy，单线程，每次最多 200 秒 |
 | [examples/quickstart/vrptw](examples/quickstart/vrptw/) | [1200 秒、40 次](examples/budgets/vrptw.json) | 40 次 | 六例并行，每例最多 5 秒 |
 
-可以调整搜索时长、调用上限和高级配置。每次新实验从原版 P00 重新评测，使用当前引擎，需要重新确认发送范围和预算。历史成绩仅供对照。圆形填充的参考目标由本地判定，请勿把参考值写入问题描述、代码或讨论。
+工作台导入完整目录时采用 `rsi-budget.json`，其中的配送预算优先于原版项目 `strategy.json` 的 900 秒试运行预设。可以调整搜索时长、调用上限和高级配置。每次新实验从原版 P00 重新评测，使用当前引擎，需要重新确认发送范围和预算。历史成绩仅供对照。圆形填充的参考目标由本地判定，请勿把参考值写入问题描述、代码或讨论。
 
 查看回放及预检基线无需模型登录。预检和基线需要 macOS 隔离环境、Python 3.12 和 uv，登记的 NumPy 环境使用 macOS 14 或更高版本的 Apple Silicon 机器，首次准备数值依赖需要网络。要运行新的 AI 实验，需安装并配置所选 CLI，在页面确认发送内容和预算。
 

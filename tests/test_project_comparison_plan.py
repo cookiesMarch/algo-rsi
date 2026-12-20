@@ -127,3 +127,17 @@ def test_existing_failed_selftest_and_local_lock_block_approval(comparison):
         with pytest.raises(Problem, match="本地评测尚未完成") as error:
             app.projects.comparison_plan(body, baseline=baseline, model_seed=42)
         assert error.value.status == 409
+
+
+def test_match_only_routing_still_measures_a_fresh_baseline(comparison):
+    app, body, _, _ = comparison
+    meta = app.write("/api/projects/inspect", {"id": "vrptw"})
+    request = body | {
+        "config": meta["config"],
+        "snapshot": meta["snapshot"],
+        "approvedDependencies": meta["intake"]["environment"]["dependencies"],
+    }
+    plan = app.projects.comparison_plan(request, baseline=None, model_seed=123)
+    ticket, _, frozen = app.projects.pending
+    assert ticket == plan["ticket"] and frozen["modelPolicy"]["seed"] == 123
+    assert frozen["baseline"]["valid"] and frozen["baseline"]["score"] == 158

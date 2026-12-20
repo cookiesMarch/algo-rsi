@@ -131,3 +131,26 @@ def test_execution_coverage_and_independent_review_have_distinct_evidence():
         assert.match(candidate(undefined,waived),/无需检查 · 已确认/)
         assert.doesNotMatch(candidate(undefined,waived),/检查覆盖待确认/)
     """)
+
+
+def test_declared_checks_have_one_summary_and_keep_the_evidence_boundary():
+    render(r"""
+        const declared={version:1,kind:'declared',status:'passed',rules:[],rows:[]}
+        const artifact={checked:true,passed:true,checks:['边界 <edge>','不重叠']}
+        const item={...measured,artifacts:{feasibility:artifact}}
+        const record={...project,baseline:item,preflight:{durationMs:12,feasibility:declared}}
+        const html=baselineReport(record,true)
+        assert.match(html,/预检通过/)
+        assert.match(html,/评测器检查通过/)
+        assert.match(html,/边界 &lt;edge&gt;、不重叠/)
+        assert.doesNotMatch(html,/可行性未验证|可行解|已独立复核|<edge>|基线已运行|检查覆盖待确认/)
+        assert.doesNotMatch(candidate(artifact,record),/可行性未验证|可行解|已独立复核/)
+        for (const baseline of [
+          measured,{...item,valid:false},{...item,searchGuard:{observedScore:128}},
+          {...item,artifacts:{feasibility:{...artifact,passed:false}}}
+        ]) {
+          assert.doesNotMatch(baselineReport({...record,baseline}),/评测器检查通过|可行解/)
+        }
+        assert.match(candidate(undefined,record),/可行性未验证/)
+        assert.match(view({...declared,status:'missing',kind:'inline'},project),/未配置检查/)
+    """)

@@ -50,7 +50,7 @@ def test_circle_header_stays_on_best_while_details_and_download_follow_selection
         assert.match(results(html),/0.000018396%/)
         assert.match(results(html),/与 BKS 按六位小数显示一致，未达标/)
         assert.match(results(html),/原记录保留 P00/)
-        assert.match(results(html),/开发集 1 例，无独立测试集，泛化未验证/)
+        assert.match(results(html),/结论仅适用于本次固定实例/)
         assert.equal([...html.matchAll(/data-explore=/g)].length,4)
         for(const status of ['running','stopped','completed']) {
           const r={...record,status}
@@ -227,7 +227,8 @@ def test_blind_max_and_historical_gap_render_the_same_outcome_without_mixing_sco
         assert.match(render(blind),/已达标/)
         assert.match(render(blind),/未达到 BKS/)
         assert.match(versionSolution(blind,blind.events[0]),/距 BKS 25.000000000%/)
-        assert.match(baselineAside(blind),/0.500000[\s\S]+越高越好/)
+        assert.match(baselineAside(blind),/核对预算与授权[\s\S]+调整实验定义/)
+        assert.doesNotMatch(baselineAside(blind),/0.500000|BKS/)
         assert.match(baselineReport(blind),/基线半径总和[\s\S]*距 BKS（%）/)
         assert.match(targetResult({...blind,strategy:{target:.9}},blind.events[0]),/未达标/)
         const result=(r,g)=>datasetResults(r,{id:'P01',evaluation:ev(r.config.direction,1,g)},'','')

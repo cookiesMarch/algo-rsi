@@ -2,7 +2,7 @@
 
 import ast
 
-from . import gh_e, gh_e_runner
+from . import gh_e, gh_e_runner, submission_feedback
 from .scope import check
 
 
@@ -128,6 +128,88 @@ def failures(baseline, result):
                     {"case": i, "vehicles": row["vehicles"], "cap": base["vehicles"]}
                 )
     return problems
+
+
+def _submission(row: dict, breached: bool | None, limit_ns: int) -> tuple:
+    evidence = row.get("evidence")
+    runtime_ns = row.get("runtime_ns")
+    if (
+        not isinstance(evidence, dict)
+        or "status" not in evidence
+        or type(runtime_ns) is not int
+        or not 0 <= runtime_ns <= limit_ns
+    ):
+        return None, None
+    status = evidence["status"]
+    if row.get("valid") is False:
+        # The runner also returns timeout with zero elapsed before starting a case.
+        if status == "timeout" and runtime_ns == 0:
+            return None, None
+        if status in ("timeout", "memory", "execution", "format"):
+            return status, None
+        if status is None:
+            try:
+                frames = gh_e_runner._decode_evidence(evidence.get("routes"))
+            except ValueError:
+                return None, None
+            if isinstance(frames, list):
+                return ("rejectedSubmission" if frames else "noSubmission"), None
+    if row.get("valid") is True and status in (None, "timeout"):
+        if breached is True:
+            return "constraint", None
+        if breached is False:
+            observation = row.get("observation")
+            trace = observation.get("trace") if isinstance(observation, dict) else None
+            point = trace[0] if isinstance(trace, list) and trace else None
+            if isinstance(point, list) and len(point) == 3:
+                stamp = point[0]
+                if type(stamp) is int and 0 <= stamp <= runtime_ns:
+                    return None, stamp
+    return None, None
+
+
+def submission_evidence(result: dict | None, baseline: dict | None = None) -> dict:
+    """Project registered development results without exposing inputs or routes."""
+    artifacts = result.get("artifacts") if isinstance(result, dict) else None
+    if not isinstance(artifacts, dict) or artifacts.get("complete") is not True:
+        return {}
+    stages = artifacts.get("stages")
+    rows = artifacts.get("instances")
+    if (
+        not isinstance(stages, list)
+        or len(stages) != 1
+        or not isinstance(stages[0], dict)
+        or stages[0].get("phase") != "full"
+        or not isinstance(rows, list)
+        or len(rows) != gh_e.SPEC["workers"]
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        return {}
+    comparison = artifacts.get("comparison")
+    breaches = (
+        comparison.get("vehicleBreaches") if isinstance(comparison, dict) else None
+    )
+    limit_ns = gh_e.SPEC["seconds"] * 10**9
+    observations = []
+    originals = _rows(baseline) if baseline else [None] * len(rows)
+    for row, original in zip(rows, originals, strict=True):
+        breached = None
+        if original is not None:
+            # A failed sibling suppresses the batch comparison. The runner
+            # still selected this row's entire frontier under its own cap.
+            if (
+                row.get("name")
+                and row["name"] == original.get("name")
+                and type(row.get("vehicles")) is int
+                and type(original.get("vehicles")) is int
+            ):
+                breached = row["vehicles"] > original["vehicles"]
+        elif isinstance(breaches, list) and type(row.get("name")) is str:
+            breached = row["name"] in breaches
+        elif result.get("valid") is True:
+            breached = False
+        observations.append(_submission(row, breached, limit_ns))
+    return submission_feedback.project_cases(observations, limit_ns=limit_ns)
 
 
 def _components(source):

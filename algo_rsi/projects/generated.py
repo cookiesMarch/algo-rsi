@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from . import child
-from .scope import check, path
+from .scope import DEFINITION_TEXT, check, path
 
 FILENAME = "assistant_judge.py"
 ENTRY = FILENAME + ":evaluate"
@@ -184,6 +184,9 @@ def validate(files: dict[str, str], config: dict) -> None:
                     "test",
                     "targets",
                 )
+            )
+            and all(
+                config.get(key, "") == bound.get(key, "") for key in DEFINITION_TEXT
             ),
             "实验定义已变化，请在助手中重新确认",
         )

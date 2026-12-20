@@ -45,19 +45,34 @@
             <div class="settings" id="definition-fields">
               <h2 id="locked-title" hidden></h2>
               <label for="title">实验名称</label><input type="text" id="title" maxlength="80" required>
-              <label for="description">问题描述与约束</label>
-              <textarea id="description" rows="3" maxlength="1000" required></textarea>
-              <p id="locked-goal" hidden></p>
-              <p id="locked-description" hidden></p>
-              <label for="goal">优化目标</label>
-              <textarea id="goal" rows="2" maxlength="1000" required></textarea>
+              <div id="business-summary" hidden></div>
+              <div class="settings" id="problem-edit">
+                <label for="description">问题</label>
+                <textarea id="description" rows="3" maxlength="1000" required></textarea>
+                <p id="locked-description" hidden></p>
+                <label for="goal">优化目标</label>
+                <textarea id="goal" rows="2" maxlength="1000" required></textarea>
+                <p id="locked-goal" hidden></p>
+                <details id="constraint-options"><summary>问题约束</summary>
+                  <div class="settings">
+                    <label for="constraints">硬约束</label>
+                    <textarea id="constraints" rows="2" maxlength="1000"></textarea>
+                    <p id="locked-constraints" hidden></p>
+                    <label for="soft">软约束</label>
+                    <textarea id="soft" rows="2" maxlength="1000"></textarea>
+                    <p id="locked-soft" hidden></p>
+                  </div>
+                </details>
+              </div>
+              <details id="business-source" hidden><summary>原始项目定义</summary></details>
               <small id="solve-settings" hidden>项目固定每次求解上限 <output id="solverSeconds"></output> 秒</small>
             </div>
             <div class="settings budgets" id="definition-rules">
               <div id="business-guards" hidden></div>
               <div id="dataset-summary"></div>
               <details id="source-options">
-                <summary>求解入口、评测器和数据</summary>
+                <summary>输入、求解入口和评测器</summary>
+                <div id="business-technical" hidden></div>
                 <div id="locked-sources" hidden></div>
                 <div class="settings budgets" id="source-fields">
                   <label>求解入口<select id="entry" required></select></label>

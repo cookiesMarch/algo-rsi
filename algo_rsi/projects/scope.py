@@ -40,7 +40,8 @@ REQUIRED = {
     "targets",
     "guards",
 }
-FIELDS = REQUIRED | {"solverSeconds", "searchGuards"}
+DEFINITION_TEXT = {"constraints", "soft", "interface", "restrictions"}
+FIELDS = REQUIRED | DEFINITION_TEXT | {"solverSeconds", "searchGuards"}
 SOLVE_LIMIT = 3
 PROJECT_BYTES = 4 * 1024**2
 NON_CODE_BYTES = 1024**2
@@ -186,6 +187,15 @@ def _spans(name, src):
     return spans, entries
 
 
+def validate_definition_text(config):
+    for name in DEFINITION_TEXT & config.keys():
+        value = config[name]
+        check(
+            isinstance(value, str) and len(value) <= 1000,
+            f"{name} 须为最多 1000 字的文本",
+        )
+
+
 def manifest(files):
     cfg = json.loads(files.get("rsi.json", "{}"), object_pairs_hook=unique)
     check(isinstance(cfg, dict), "rsi.json 须为 JSON 对象")
@@ -194,6 +204,7 @@ def manifest(files):
     extra = sorted(cfg.keys() - FIELDS)
     if extra:
         raise ValueError(f"rsi.json 包含未知配置项 {extra[0][:64]}")
+    validate_definition_text(cfg)
     return cfg
 
 
@@ -304,6 +315,7 @@ def validate(files, cfg, *, replay=False):
 
     check(isinstance(cfg, dict) and REQUIRED <= cfg.keys() <= FIELDS | {"environment"})
     solve_limit(cfg)
+    validate_definition_text(cfg)
     for k in REQUIRED - {"targets", "guards"}:
         v = cfg[k]
         check(

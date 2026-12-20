@@ -148,7 +148,9 @@ export {confirmation} from './preflight.js'
 
 export function planPage(plan,busy=false) {
   const {baseline}=plan
-  return prepared(plan,busy,plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(baseline))
+  const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(baseline)
+  const solution=versionSolution(plan,{id:'P00',evaluation:baseline})
+  return prepared(plan,busy,detail,solution)
 }
 
 export function versions(record) {
@@ -171,11 +173,16 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
     rows.findLast(event=>Number.isFinite(event.elapsed))?.elapsed:null
   const spent=lastKnown??record.elapsed
   const timeLabel=lastKnown==null?'搜索耗时':'已记录用时'
-  const time=Number.isFinite(spent)?spent<60?+spent.toFixed(1)+' 秒':
-    Math.floor(spent/60)+' 分 '+Math.floor(spent%60)+' 秒':'—'
+  const duration=value=>!Number.isFinite(value)?'—':value<60?+value.toFixed(1)+' 秒':
+    Math.floor(value/60)+' 分 '+Math.floor(value%60)+' 秒'
+  const time=duration(spent)
+  const timeLimit=Number.isFinite(strategy?.seconds)?strategy.seconds>0?duration(strategy.seconds):'不限':null
+  const objective=displayObjective(record)
+  const best=rows.find(row=>row.id===record.best)??rows[0]
+  const bestValue=objective.fmt(objective.read(best))
   const limit=record.limit??'—'
-  const counters=`<div><dt>${timeLabel}</dt><dd>${h(time)}</dd></div>
-    <div><dt>有效迭代</dt><dd>${valid}${strategy?.iterations!=null?` <small>/ ${h(strategy.iterations)}</small>`:''}</dd></div>`
+  const clock=`<div><dt>${timeLabel}</dt><dd>${h(time)}${timeLimit?` <small>/ ${h(timeLimit)}</small>`:''}</dd></div>`
+  const iterations=`<div><dt>有效迭代</dt><dd>${valid}${strategy?.iterations!=null?` <small>/ ${h(strategy.iterations)}</small>`:''}</dd></div>`
   const saved=!record.config?.test && record.config?.environment?.protocol==='uv-numeric-v1' && record.baseline?.artifacts?.circles
   const verifyLabel=saved?(verified?'保存解复算一致':'复算保存解'):(verified?'复算一致':'离线复算')
   const visibleReason=!live && singleDataset(record)?reason.replace(/未提供独立测试集[。.]?$/,'').trim():reason
@@ -184,14 +191,14 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
       record.showcase?'公开回放':record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verifyLabel,!!verified||!available,'link')}</div>
     <div class="ledger run-summary">
       <dl class="run-facts">
-        ${live?counters:''}
+        ${live?`<div class="run-best"><dt>当前最佳 ${h(best.id)}<small>${h(objective.label)}</small></dt><dd>${h(bestValue)}</dd></div>${clock}`:''}
         <div><dt>${offline?'受控提案':'模型请求'}</dt><dd>${rows.length-1} <small>/ ${h(limit)}</small></dd></div>
       </dl>
       ${live?record.frozen?`<p class="run-reason">正在复评 ${h(record.frozen)}</p>`:stop?'<p class="run-reason">正在停止</p>':'':
         visibleReason || !reason?`<p class="run-reason">${h(visibleReason || '未保存停止原因。')}</p>`:''}
       ${record.showcase?'<p>可下载算法源码与保存结果。公开版省略输入和模型回执，不支持完整复算。</p>':!available?'<p>本机缺少 macOS sandbox-exec，无法复算。</p>':''}
       <details class="run-extra"><summary>预算与运行记录</summary>
-        ${live?'':`<dl class="run-facts">${counters}</dl>`}
+        <dl class="run-facts">${live?'':clock}${iterations}</dl>
         ${strategy?searchSettings({...record,limit,strategy:{iterations:'—',islands:'—',archive:'—',...strategy}}):''}
         ${studySummary(record)}
         ${statistics(record,rows)}

@@ -151,7 +151,13 @@ def test_reports_separate_execution_from_feasibility():
           config:{entry:'a.py:solve',evaluator:'judge.py:evaluate',development:'dev.json',direction:'min'},
           preview:{}}
         const rows=versions(rec)
-        for(const html of [confirmation(rec),planPage(rec)]){
+        // The measured evidence stays on the preflight page. The consent
+        // dialog only repeats the request limit, scope and disclosure.
+        const review=confirmation(rec)
+        assert.match(review,/发送给 Codex/)
+        assert.match(review,/2 次/)
+        assert.doesNotMatch(review,/基线报告|<bad>|undefined/)
+        for(const html of [planPage(rec)]){
           for(const text of ['预检','基线报告','pyvrp==0.14.0','R1_4_1','5 秒','42','客户覆盖','可行解','10366.7','4.9 秒'])
             assert.ok(html.includes(text),text)
           assert.doesNotMatch(html,/<bad>|undefined/)

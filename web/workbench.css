@@ -218,16 +218,19 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 .plan-page .preflight summary { color:var(--ink); font-size:15px }
 .plan-page .check-facts { gap:12px 18px; padding:14px 18px; border-radius:9px; background:var(--paper) }
 .plan-page .check-facts dd { font-size:14px }
-.plan-page .check-facts div:nth-child(2) dd { color:var(--accent); font-weight:680 }
-.plan-page .preflight details:last-child { border:0 }
-.plan-page .plan-rules h2,.plan-page .authorization h2 { margin-bottom:3px; font-size:15px }
-.plan-page .plan-rules summary { padding-block:6px; font-family:var(--mono) }
+
+.baseline-overview { display:flex; flex-wrap:wrap; align-items:center; gap:12px 28px; margin-block:10px;
+  padding:14px 18px; background:var(--paper); border-radius:9px }
+.baseline-overview small { display:block; color:var(--muted) }
+.baseline-overview strong { display:block; font-size:clamp(20px,3vw,29px); font-variant-numeric:tabular-nums }
+.baseline-overview .badge { margin-inline:8px }
+.preflight .version-solution { margin-block:12px }
+.baseline-evidence .check-facts { padding:0 }
+
 .plan-page pre { max-height:40vh }
-.plan-page #testInfo { margin:14px 0 }
 .plan-page .authorization { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:start;
   margin-top:18px; padding:16px 18px }
-.plan-page .authorization > div { flex:1; min-width:min(100%,300px) }
-.plan-page .authorization p { font-size:13px; margin:5px 0 }
+.plan-page .authorization { justify-content:flex-end }
 .plan-page .authorization .primary { margin:5px 0 0 }
 #summary .holdout { margin-block:10px }
 #summary .holdout details { border:0 }
@@ -243,6 +246,13 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 .delivery-actions:empty { display:none }
 .delivery-actions a { display:inline-flex; align-items:center; border-radius:7px;
   text-decoration:none; white-space:nowrap }
+.delivery-recommendation { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 18px;
+  padding-block:10px; margin-bottom:8px }
+.delivery-recommendation .alternate { display:block; color:var(--muted); font-size:12px }
+.delivery-recommendation .delivery-actions { margin:0 }
+.run-best dt small { display:block }
+.run-best dd { overflow-wrap:anywhere }
+.live-result:has(.result-deltas:empty) { display:none }
 .decision-notes,.decision-notes .target-result { display:flex; align-items:baseline; flex-wrap:wrap;
   font-size:13px; gap:4px 14px; color:var(--muted); margin:0 }
 .decision-notes { margin-top:10px }

@@ -29,9 +29,11 @@ from algo_rsi.experiment.records import digest, now, save
 
 from . import (
     batch,
+    business,
     continuous_control,
     directions,
     discovery,
+    dispatch_feedback,
     environment,
     gh_b,
     gh_c,
@@ -136,6 +138,11 @@ def prepare(
     frozen = replay_record
     if replay_record is not None and replay_record.keys() == {"baseline"}:
         frozen = None
+    if (frozen is None or "business" in frozen) and (
+        view := business.project(files, config)
+    ):
+        fields["business"] = view
+        prompt_config = business.prompt_config(prompt_config, fields)
     # Historical prompt hashes include the former source-size instruction.
     if frozen is None or "sourcePolicy" in frozen:
         fields["sourcePolicy"] = "project-budget-v1"
@@ -183,6 +190,8 @@ def prepare(
                 frozen is None or "exchangePolicy" in frozen
             ):
                 fields["exchangePolicy"] = 1
+                if frozen is None or "dispatchPolicy" in frozen:
+                    fields["dispatchPolicy"] = 1
         profile = environment.sampling_profile(files, config)
         if profile and profile.unordered_rows == "circles":
             fields["feedbackProfile"] = "circle-v1"
@@ -200,6 +209,13 @@ def prepare(
                 or (
                     type(frozen["exchangePolicy"]) is int
                     and frozen["exchangePolicy"] == fields.get("exchangePolicy")
+                )
+            )
+            and (
+                "dispatchPolicy" not in frozen
+                or (
+                    type(frozen["dispatchPolicy"]) is int
+                    and frozen["dispatchPolicy"] == fields.get("dispatchPolicy")
                 )
             )
             and frozen.get("feedbackProfile") == fields.get("feedbackProfile")
@@ -261,7 +277,16 @@ def prepare(
 
 
 def quality_prompt(
-    record, start, regions, references, config, score, native, *, grant=None
+    record,
+    start,
+    regions,
+    references,
+    config,
+    score,
+    native,
+    *,
+    grant=None,
+    read_regions=None,
 ):
     screening = None
     if "study" in record:
@@ -291,10 +316,15 @@ def quality_prompt(
                     if not ref.get("codeWithheld")
                 ],
             },
+            read_regions=read_regions,
         )
         if record.get("researchPolicy") == 1
         else None
     )
+    if research and record.get("dispatchPolicy") == 1:
+        dispatch_feedback.reserve(
+            research, context["references"], record["qualityContext"]["referenceLimit"]
+        )
     payload = {
         "parent": start["parent"],
         "id": start["id"],
@@ -318,6 +348,8 @@ def quality_prompt(
                 grant["research"] = research
     else:
         prompt = worker.prompt(config, regions, payload, **options)
+    if research:
+        audit.update(dispatch_feedback.audit(research))
     return prompt, quality.evidence(context, prompt) | audit
 
 
@@ -431,6 +463,7 @@ class Trial:
         self.prompt_config = (
             scope.manifest({"rsi.json": files["rsi.json"]}) if self.native else self.cfg
         )
+        self.prompt_config = business.prompt_config(self.prompt_config, record)
         self.direction = self.cfg["direction"]
         self.score = record["baseline"]["score"]
         self.guard_baseline = {
@@ -462,6 +495,7 @@ class Trial:
                     "workers": record.get("candidateWorkers", 1),
                     "asynchronous": self.asynchronous,
                     "exchange": record.get("exchangePolicy") == 1,
+                    "dispatch": record.get("dispatchPolicy") == 1,
                 }
                 if self.continuous
                 else {}
@@ -524,6 +558,10 @@ class Trial:
             save(self.folder / (label + ".json"), data)
         return digest(data)
 
+    def _read_regions(self, label):
+        version = history.select(self.folder, self.record, label)
+        return scope.preview(self.files | version["sources"], self.cfg)
+
     def request(self, i):
         self.search.observe_history(self.record["baseline"], self.record["events"], i)
         parent, island = self.search.select(i)
@@ -542,7 +580,11 @@ class Trial:
             start["requestedModel"] = routing.pick(self.record["modelPolicy"], i)
         if self.full:
             prompt, details, self.grant = discovery.sample(
-                self.record, start, self.search.parent.code, self.search.references
+                self.record,
+                start,
+                self.search.parent.code,
+                self.search.references,
+                read_regions=self._read_regions,
             )
             if i == 1:
                 check(prompt == self.record["promptPreview"])
@@ -561,6 +603,7 @@ class Trial:
                 score,
                 self.native,
                 grant=self.grant,
+                read_regions=self._read_regions,
             )
             if i == 1:
                 check(prompt == self.record["promptPreview"])
@@ -889,6 +932,12 @@ class Trial:
         features = None
         if self.full and sources:
             start = start | gh_e_discovery.changes(previous["sources"], sources)
+            if self.record.get("dispatchPolicy") == 1 and (
+                evidence := gh_e_discovery.submission_evidence(
+                    result, self.record["baseline"]
+                )
+            ):
+                start["submissionEvidence"] = evidence
             if result["valid"]:
                 features = gh_e_discovery.behavior(result)
                 start["behavior"] = features

@@ -177,3 +177,8 @@ a.secondary:hover { background:var(--wash) }
 #assistant .intake-decisions small { display:block; color:var(--muted) }
 #assistant .intake-tools { display:flex; flex-wrap:wrap; gap:10px; margin-top:5px }
 #assistant .intake-tools button { font-size:13px }
+
+#business-summary p, #business-technical p, #problem-edit p { white-space:pre-wrap }
+#business-summary p, #business-technical p { margin:6px 0 }
+#problem-edit { gap:4px }
+#business-source { margin-block:2px }

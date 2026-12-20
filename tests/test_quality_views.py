@@ -109,14 +109,14 @@ def test_quality_search_authorization_and_actual_lineage():
         const legacy={config,baseline,limit:4,strategy:search.presets.quick}
         const plan={...legacy,strategy,qualityContext:{version:1,referenceLimit:4},
           promptPreview:'<first request>',preview:{'solver.py#x':'<code>'}}
-        for (const html of [planPage(plan),confirmation(plan)]) {
-          assert.match(html,/质量搜索 · 含新最佳跟进/)
-          assert.match(html,/最多 4 份参考版本的授权选区改动/)
-          assert.match(html,/独立测试集、原始评测反馈及未授权代码留在本机/)
-          assert.match(html,/首轮发送预览/)
-          assert.match(html,/&lt;first request&gt;/)
-          assert.doesNotMatch(html,/<first request>|评测反馈前 240 字/)
-        }
+        const grant=confirmation(plan)
+        assert.match(grant,/质量搜索 · 含新最佳跟进/)
+        assert.match(grant,/最多 4 份参考版本的授权选区改动/)
+        assert.match(grant,/独立测试集、原始评测反馈及未授权代码留在本机/)
+        assert.match(grant,/首轮发送预览/)
+        assert.doesNotMatch(grant,/<first request>|评测反馈前 240 字/)
+        assert.equal(grant.split('&lt;first request&gt;').length,2)
+        assert.doesNotMatch(planPage(plan),/首轮发送预览|&lt;first request&gt;/)
         for (const [searchMode,label] of [['native','OpenEvolve 原生采样'],['adaptive','自适应搜索']]) {
           const qualityContext=searchMode==='adaptive'
             ?{version:3,referenceLimit:4,referenceFormat:'mechanisms'}:plan.qualityContext
@@ -144,11 +144,10 @@ def test_quality_search_authorization_and_actual_lineage():
             assert.match(planPage({...selected,qualityContext:{...qualityContext,referenceFormat:null}}),
               /data-act="authorize" disabled/)
           }
-          for (const show of [planPage,confirmation]) {
-            assert.ok(show(selected).includes(label))
-            assert.match(show(selected),/首轮发送预览/)
-            assert.doesNotMatch(show(selected),/含新最佳跟进/)
-          }
+          const confirmationHtml=confirmation(selected)
+          assert.ok(confirmationHtml.includes(label))
+          assert.match(confirmationHtml,/首轮发送预览/)
+          assert.doesNotMatch(confirmationHtml,/含新最佳跟进/)
         }
         assert.match(planPage({...plan,qualityContext:null}),/data-act="authorize" disabled/)
         assert.match(planPage({...plan,promptPreview:null}),/data-act="authorize" disabled/)
@@ -156,10 +155,9 @@ def test_quality_search_authorization_and_actual_lineage():
         assert.doesNotMatch(confirmation(legacy),/质量搜索|首轮发送预览/)
         assert.match(confirmation({...legacy,proposalContext:{}}),/指标名、实测值与限值/)
         const study={...plan,study:{kind:'batch',objective:'totalDistance',seconds:5,workers:6,stages:[2,6]}}
-        for (const html of [planPage(study),confirmation(study)]) {
-          assert.match(html,/车次、距离、筛选阶段、状态/)
-          assert.doesNotMatch(html,/评测反馈前 240 字|指标名、实测值与限值/)
-        }
+        const studyGrant=confirmation(study)
+        assert.match(studyGrant,/车次、距离、筛选阶段、状态/)
+        assert.doesNotMatch(studyGrant,/评测反馈前 240 字|指标名、实测值与限值/)
         assert.match(confirmation(plan),/违规标记和观测分数/)
         assert.doesNotMatch(confirmation(plan),/筛选阶段、状态/)
         const best={id:'P02',parent:'P01',phase:'finished',island:2,verdict:'promoted',

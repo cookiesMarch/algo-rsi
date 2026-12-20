@@ -109,3 +109,40 @@ def test_local_overview_keeps_decisive_steps_on_best_path_and_respects_ai_cards(
         }
         """
     )
+
+
+def test_overview_and_version_list_share_raw_objective_and_parent_change():
+    run_node(
+        r"""
+        import assert from 'node:assert/strict'
+        import {exploration,programList} from './web/exploration.js'
+        const rows=[
+          {id:'P00',verdict:'baseline',evaluation:{valid:true,score:80,metrics:{quality:2}}},
+          {id:'P01',parent:'P00',verdict:'rejected',phase:'finished',
+            hypothesis:'这个机制也许有帮助',changedComponents:['solver.py:solve'],
+            evaluation:{valid:true,score:90,metrics:{quality:1}}},
+          {id:'P02',parent:'P01',verdict:'promoted',phase:'finished',
+            change:{before:'rate = 1',after:'rate = 2'},
+            evaluation:{valid:true,score:70,metrics:{quality:3}},
+            research:{claim:{mechanism:'待验证机制'},observation:{valid:true}}},
+          {id:'P03',parent:'P01',verdict:'duplicate',phase:'finished',hasVersion:false,
+            hypothesis:'旁支想法',evaluation:{valid:false}},
+        ]
+        const record={id:'same',best:'P02',status:'stopped',config:{direction:'min'},
+          displayObjective:{metric:'quality',label:'质量',direction:'max'}}
+        const overview=exploration(record,rows,rows[3],'树','最终结果')
+        const story=overview.split('<div data-panel="overview">')[1].split('<details><summary>研究记忆')[0]
+        assert.match(story,/质量 2 → 3（\+50\.00%）/)
+        assert.match(story,/质量 1 → 3[\s\S]*改善 2/)
+        assert.match(story,/质量 2 → 1[\s\S]*退化 1/)
+        assert.match(story,/id="story-P02"[\s\S]*data-story-step="P02"/)
+        assert.match(story,/<code>rate<\/code> 从 1 调至 2/)
+        assert.doesNotMatch(story,/旁支想法|质量 80 → 70|待验证机制/)
+        assert.doesNotMatch(overview,/id="curve" open/)
+        const list=programList(record,rows,rows[3])
+        const row=(id)=>list.match(new RegExp(`data-row="${id}".+?</tr>`, "s"))[0]
+        assert.match(row('P02'),/P01<\/small> 改善 2[\s\S]*<code>rate<\/code> 从 1 调至 2[\s\S]*刷新最佳/)
+        assert.match(row('P03'),/重复提案/)
+        assert.doesNotMatch(row('P01'),/这个机制也许有帮助/)
+        """
+    )

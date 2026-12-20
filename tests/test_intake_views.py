@@ -57,8 +57,11 @@ def test_import_readout_uses_current_fields_and_prioritizes_missing_rules(tmp_pa
         assert.match(update,/当前表单/)
 
         const locked=intakeSummary(alns,alns.config).split('<details')[0]
-        assert.match(locked,/最小化六例配送总距离/)
-        assert.match(locked,/客户恰好服务一次/)
+        const {problemPresentation}=await import('./web/preflight.js')
+        const business=problemPresentation(alns)
+        assert.match(business.goal,/最小化六个实例的配送总距离/)
+        assert.match(business.constraints,/客户恰好服务一次/)
+        assert.doesNotMatch(locked,/最小化六|客户恰好服务一次|ALNS/)
         assert.match(locked,/搜索与独立复评均要求逐例车次/)
         assert.match(locked,/data-intake="preflight"/)
         assert.doesNotMatch(locked,/先确认|设计评测规则|data-intake="assist"/)

@@ -1,6 +1,7 @@
 import {details,h} from './ui.js'
-import {score} from './lineage.js'
-import {solverConvergence,solverProfile,studyScoreLabel} from './gh-results.js'
+import {nodeState,score} from './lineage.js'
+import {displayObjective} from './curve.js'
+import {solverConvergence,solverProfile} from './gh-results.js'
 
 const tasks={parameter:'参数微调',formula:'策略与公式',operator:'算子改写',combination:'分支组合',
   structure:'搜索流程',free:'自由探索',deepen:'深入现有机制',innovation:'算子与结构创新',independent:'独立设计'}
@@ -18,9 +19,40 @@ const citations=rows=>rows.map(r=>cite(r.id)).join('、')
 const title=row=>h(tasks[row.explorationType]??row.explorationType??'')
 const components=row=>[...new Set(row.changedComponents?.length?row.changedComponents:row.changedFiles??[])]
 const references=row=>(row.references??row.referenceIds?.map(id=>({id}))??[]).filter(r=>!r.promptWithheld)
-const gain=(parent,row,direction)=>valid(parent)&&valid(row)&&['min','max'].includes(direction)?
-  (score(row)-score(parent))*(direction==='min'?-1:1):null
-const gainLabel=n=>n==null?'—':n>0?'改善 '+show(n):n<0?'退化 '+show(-n):'持平'
+const stepLink=(row,label=row.id)=>`<button type="button" class="cite" data-pick="${h(row.id)}" data-technical-diff data-story-step="${h(row.id)}">${h(label)}</button>`
+const concept=row=>(row.hypothesis??row.receipt?.response?.hypothesis??'').replace(/\s+/g,' ').trim()
+const shorten=(text,limit)=>text.length>limit?text.slice(0,limit-1)+'…':text
+const resultChange=(before,after,direction)=>before!=null&&after!=null&&['min','max'].includes(direction)?
+  (after-before)*(direction==='min'?-1:1):null
+
+export function versionStory(record,row,parent,objective=displayObjective(record)) {
+  const before=objective.read(parent), after=objective.read(row)
+  const delta=resultChange(before,after,objective.direction)
+  const editorial=record.technicalOverview
+  const stage=editorial?.status==='ready'&&!record.showcase?null:
+    editorial?.report?.stages?.find(stage=>stage.versions.includes(row.id) && stage.title!=='算法实现调整')
+  const mechanism=stage?.versions.length===1?stage.mechanism:
+    stage?.mechanism?.split(/[。！？]/).map(part=>part.trim())
+      .find(part=>part.startsWith(row.id+' '))?.slice(row.id.length+1)
+  const idea=concept(row)
+  const scope=components(row)
+  const code=codeChange(row.change)
+  const area=scope.length?h(scope.slice(0,3).join('、')+(scope.length>3?' 等':'')):''
+  const status=({baseline:'基线',promoted:'刷新最佳',tie:'同分',duplicate:'重复提案'})[row.verdict]??
+    (row.phase==='incomplete'?'未完成':nodeState(row))
+  const summary=(!row.parent?'原始算法':(mechanism?h(shorten(mechanism.replace(/[。！？]$/,''),100)):'') ||
+    code ||
+    (area?'修改 '+area:row.change?'已保存代码改动，查看 Diff':
+      row.hasVersion===false?'未生成可查看版本':'查看父子 Diff'))
+  const relative=before && delta && (100*delta/Math.abs(before))
+  const rate=Math.abs(relative)>=0.005?'（'+(relative>0?'+':'')+relative.toFixed(2)+'%）':''
+  const difference=delta==null?'—':delta===0?'持平':
+    (delta>0?'改善 ':'退化 ')+h(objective.fmt(Math.abs(delta))===objective.fmt(0)?
+      Math.abs(delta).toPrecision(3)+objective.unit:objective.fmt(Math.abs(delta)))+rate
+  return {before,after,delta,summary,idea,status,difference,
+    display:delta==null?'':`${h(objective.label)} ${h(objective.fmt(before))} → ${h(objective.fmt(after))}`}
+}
+
 const hypothesis=(record,row)=>row.hypothesis?
   `<p><b>${record.mode==='offline'?'受控提案':'模型假设'}</b>　${h(row.hypothesis)}</p>`:''
 
@@ -65,8 +97,8 @@ export function researchMemory(record,rows,objective) {
   const next=record.status==='running'||record.technicalOverview?.report?'':best?
     '在相同预算和约束下配对复测基线与开发最佳，再单独对照提案机制。':
     failure?'沿失败版本与直接父代复查评测原因，在同等条件下确认是否重现。':''
-  return `<div class="stories direction-story"><h2>研究记忆</h2>
-    <small>提案中的机制和预期是研究假设。实测来自整个版本，单项贡献待验证。</small>
+  return `<div class="stories direction-story">
+    <small>研究记忆保存提案的机制和预期。实测来自整个版本，单项贡献待验证。</small>
     ${evidence(best??recent,best?'开发最佳':'最近一次有效尝试')}
     ${evidence(failure,'最近一次未计分')}
     ${(!best&&!recent&&!failure)?evidence(journal.at(-1),'最近一次提案'):''}
@@ -83,16 +115,16 @@ export function researchOverview(record,rows) {
   const structural=completed.filter(row=>valid(row)&&['L3','L4'].includes(row.changeLevel))
   const spanning=completed.filter(row=>valid(row)&&row.changedFiles?.length>1)
   const cross=completed.filter(row=>references(row).some(ref=>ref.role==='crossIsland'))
-  const delta=row=>gain(index.get(row.parent),row,record.config.direction)
+  const objective=displayObjective(record)
+  const delta=row=>resultChange(objective.read(index.get(row.parent)),objective.read(row),objective.direction)
   const observation=row=>{
-    const change=delta(row)
-    if (change==null) return ''
     const parent=index.get(row.parent)
-    const distance=record.study?.objective==='totalDistance'
-    const label=change===0?'持平':distance?(change>0?'缩短':'增加'):(change>0?'改善':'退化')
-    const metric=distance?'总距离':studyScoreLabel(record.study)
-    return `<p>${cite(parent.id)} → ${cite(row.id)}　${h(metric)} ${show(score(parent))} → ${show(score(row))}
-      <strong class="${change>0?'ok':change<0?'warn':''}">${label}${change?' '+show(Math.abs(change)):''}</strong></p>`
+    const fact=versionStory(record,row,parent,objective)
+    if (fact.delta==null) return ''
+    const difference=record.study?.objective==='totalDistance'?
+      fact.difference.replace('改善','缩短').replace('退化','增加'):fact.difference
+    return `<p>${cite(parent.id)} → ${cite(row.id)}　${fact.display}
+      <strong class="${fact.delta>0?'ok':fact.delta<0?'warn':''}">${difference}</strong></p>`
   }
   const byComponent=new Map(), tasksUsed=new Map()
   for (const row of completed) {
@@ -134,15 +166,10 @@ export function researchOverview(record,rows) {
     chain.unshift(node)
     seen.add(node.id)
   }
-  const origin=record.mode==='offline'?'受控提案':'提案记录'
+  const methods=methodOverview(record,chain,objective)
   return `<div class="stories research">
-    <small>根据${origin}和实测结果归纳。参考版本是否被采用，可对照实际 Diff。</small>
-    <section><h3>${winner===rows[0]?(live?'等待开发改善':'开发集保留基线'):(live?'当前最佳':'最佳分支')}</h3>
-      <p class="journey">${chain.map(r=>cite(r.id)).join(' → ')}</p>
-      ${observation(winner)}
-      ${winner.changedComponents?.length?`<p>改动　${h(winner.changedComponents.slice(0,4).join('、'))}${winner.changedComponents.length>4?' 等':''}</p>`:''}
-      ${references(winner).length?`<p>参考　${citations(references(winner))}</p>`:''}
-    </section>
+    ${methods||`<section><h3>${live?'等待开发改善':'开发集保留基线'}</h3>
+      <p>${cite(winner.id)} ${h(objective.fmt(objective.read(winner)))}</p></section>`}
     ${componentGroups.length||tasksTable||regression||failed||duplicates.length?
       '<details><summary>算法改动、搜索统计与淘汰记录</summary>':''}
     ${componentGroups.length?`<section><h3>算法改动</h3>
@@ -166,36 +193,33 @@ export function researchOverview(record,rows) {
 }
 
 // Use the whole winning path. The local report may only contain evenly spaced examples.
-function localStages(stages,chain,direction) {
-  if (!stages.length || stages.some(stage=>stage.versions.length!==1) || chain.length<2) return stages
+function localStages(record,stages,chain,objective) {
+  if (stages.some(stage=>stage.versions.length!==1) || chain.length<2) return stages
   const known=new Map(stages.map(stage=>[stage.versions[0],stage]))
-  const steps=chain.slice(1).map((row,i)=>({row,delta:gain(chain[i],row,direction)}))
-  const ranked=steps.filter(step=>step.delta!=null).sort((a,b)=>b.delta-a.delta)
+  const steps=chain.slice(1).map((row,i)=>({row,fact:versionStory(record,row,chain[i],objective)}))
+  const ranked=steps.filter(step=>step.fact.delta!=null).sort((a,b)=>b.fact.delta-a.fact.delta)
   const picks=new Set([steps.at(-1)])
-  if (ranked[0]?.delta>0) picks.add(ranked[0])
-  if (ranked.at(-1)?.delta<0) picks.add(ranked.at(-1))
+  if (ranked[0]?.fact.delta>0) picks.add(ranked[0])
+  if (ranked.at(-1)?.fact.delta<0) picks.add(ranked.at(-1))
   for (const step of [...ranked,...steps]) {
     if (picks.size===4) break
     picks.add(step)
   }
-  return steps.filter(step=>picks.has(step)).map(({row})=>{
+  return steps.filter(step=>picks.has(step)).map(({row,fact})=>{
     const stage=known.get(row.id)
     if (stage && stage.title!=='算法实现调整') return stage
-    const idea=row.hypothesis?.replace(/\s+/g,' ').trim()
-    const first=idea?.split(/[，。；！？,;]/,1)[0]
-    const short=first?.length>28?first.slice(0,28)+'…':first
-    const changes=components(row)
-    const scope=changes.slice(0,3).join('、')+(changes.length>3?' 等':'')
+    const first=fact.idea.split(/[，。；！？,;]/,1)[0]
     return {
-      title:short?'提案假设 · '+short:'版本 '+row.id+' 的改动',
-      mechanism:short===first && first?idea.slice(first.length).replace(/^[，。；！？,;]\s*/,''):idea,
-      evidence:scope?'代码改动　'+scope:'',
+      title:first?'提案假设 · '+shorten(first,34):'版本 '+row.id+' 的代码变化',
+      assumption:first.length<=34?fact.idea.slice(first.length).replace(/^[，。；！？,;]+/,''):fact.idea,
+      localChange:true,
       versions:[row.id],
     }
   })
 }
 
-export function technicalOverview(record,rows,scoreLabel) {
+export function technicalOverview(record,rows,scoreLabel=displayObjective(record).label) {
+  const objective=displayObjective(record)
   const {report,status,canGenerate,datasetRelation}=record.technicalOverview
   const index=new Map(rows.map(row=>[row.id,row]))
   const chain=[]
@@ -206,18 +230,27 @@ export function technicalOverview(record,rows,scoreLabel) {
   }
   const direction=record.config?.direction
   const winner=chain.at(-1)
-  const cards=record.showcase||status==='ready'?report.stages:localStages(report.stages,chain,direction)
+  const cards=record.showcase||status==='ready'?report.stages:localStages(record,report.stages,chain,objective)
+  const baseline=chain[0]?.id==='P00'?chain[0]:null
+  const lead=resultLead(record,baseline,winner,objective)
+  const fallback=winner?.parent&&status!=='ready'&&!record.showcase&&
+    report.stages.every(stage=>stage.title==='算法实现调整')
+  const intro=fallback?storyIntro(record,winner,index.get(winner.parent),objective):h(report.summary)
   const stages=cards.map(stage=>{
     const diffs=stage.versions.map(id=>{
       const row=index.get(id)
       const pair=row?.parent && (row.parent+' → '+id)
       if (!pair || !visited.has(id)) return ''
       const before=index.get(row.parent)
-      const observed=gain(before,row,direction)
-      return `<span><button type="button" class="cite" data-pick="${h(id)}" data-technical-diff>${h(pair)} · 查看 Diff</button>${observed==null?'':` <small>${h(scoreLabel)} ${show(score(before))} → ${show(score(row))} · ${gainLabel(observed)}</small>`}</span>`
+      const fact=versionStory(record,row,before,objective)
+      return `<span id="story-${h(id)}">${stepLink(row,pair+' · 查看 Diff')}${fact.display?` <small>${fact.display} · ${fact.difference}</small>`:''}</span>`
     }).filter(Boolean)
+    if (!diffs.length) return ''
+    const local=stage.localChange===true&&stage.versions.length===1?index.get(stage.versions[0]):null
+    const evidence=local?versionStory(record,local,index.get(local.parent),objective).summary:h(stage.evidence)
     return `<li><h3>${h(stage.title)}</h3>${stage.mechanism?`<p>${h(stage.mechanism)}</p>`:''}
-      ${stage.evidence?`<small>${h(stage.evidence)}</small>`:''}
+      ${stage.assumption?`<p><small>提案假设 · ${h(stage.assumption)}</small></p>`:''}
+      ${local||stage.evidence?`<p><small>${evidence}</small></p>`:''}
       <div class="technical-cites">${diffs.join('')}</div>
       ${stage.bottleneck||stage.tradeoff?`<details class="stage-rationale"><summary>瓶颈与取舍</summary>
         ${stage.bottleneck?`<p>${h(stage.bottleneck)}</p>`:''}
@@ -233,8 +266,8 @@ export function technicalOverview(record,rows,scoreLabel) {
     return count==null?[]:[`<li>${cite(row.id)} · ${show(count)} 次</li>`]
   }).join('')
   const stats=measured.map(row=>{
-    const delta=gainLabel(gain(index.get(row.parent),row,direction))
-    return `<tr><th scope="row">${cite(row.id)}</th><td>${show(score(row))}</td><td>${delta}</td></tr>`
+    const fact=versionStory(record,row,index.get(row.parent),objective)
+    return `<tr><th scope="row">${cite(row.id)}</th><td>${h(objective.fmt(fact.after))}</td><td>${fact.difference}</td></tr>`
   }).join('')
   const attempts=rows.filter(row=>row.phase==='finished'&&row.id!=='P00')
   const branches=new Map()
@@ -272,7 +305,7 @@ export function technicalOverview(record,rows,scoreLabel) {
     status==='pending'?'本地事实概述 · AI 技术总结生成中':
     status==='failed'?'本地事实概述 · 本次 AI 技术总结未完成':'本地事实概述'
   return `<div class="technical-overview stories">
-    <header><h2>${h(report.title)}</h2><p>${h(report.summary)}</p><small role="status">${source}</small></header>
+    <header><h2>${h(report.title)}</h2><p>${intro} ${lead}</p><small role="status">${source}</small></header>
     ${winner?.parent?`<p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>cite(row.id)).join('<span class="arrow"> → </span>')}</p>`:''}
     ${stages?`<section><h2>开发最佳如何形成</h2><ol class="technical-stages">${stages}</ol>
       <small>实测比较整版程序。单项改动的贡献待对照验证。</small></section>`:''}
@@ -326,11 +359,12 @@ export function researchDetail(record,row,version) {
     return counts.length?[cite(ref.id)+' '+h(counts.join('、'))]:[]
   })
   const entry=(label,html)=>html?`<div><dt>${label}</dt><dd>${html}</dd></div>`:''
-  return `<div class="research-detail">
+  return `<details class="research-detail"><summary>提案与搜索依据</summary>
     ${hypothesis(record,row)}
     <dl>
       ${entry('直接父代',row.parent?[cite(row.parent),h(cause),h(arm),h(note)].filter(Boolean).join(' · '):'')}
       ${entry('参考程序',refs.map(r=>cite(r.id)+' '+h(role(r))).join('　'))}
+      ${entry('发送时补充',row.dispatchReference?cite(row.dispatchReference.id)+' 相对 '+cite(row.dispatchReference.parent)+' 的授权改动（仅表示提供参考）':'')}
       ${entry('探索任务',[title(row),h(row.islandFocus)].filter(Boolean).join(' · '))}
       ${entry('改动范围',h(row.changedFiles?.join('、')))}
       ${entry('改动组件',h(row.changedComponents?.join('、')))}
@@ -341,71 +375,50 @@ export function researchDetail(record,row,version) {
     ${prompt?details(record.mode==='offline'?'离线提案上下文':'提案原文 · 回执中的请求',prompt):''}
     ${!prompt&&row.promptSha256?details('提案上下文摘要 · SHA-256',row.promptSha256):''}
     ${full?solverProfile(row.evaluation?.artifacts?.instances??[]):''}
-  </div>`
+  </details>`
 }
 
-// Summarize consecutive changes on the winner's own ancestry. These boundaries
-// describe measured changes and are independent of the proposal scheduler.
+function resultLead(record,baseline,winner,objective) {
+  if (!winner || !baseline) return ''
+  if (winner.id===baseline.id) return record.status==='running'?'等待有效改善。':'没有可确认的开发改善，保留基线。'
+  const fact=versionStory(record,winner,baseline,objective)
+  if (!fact.display) return '开发最佳缺少可比的目标原值。'
+  const rate=fact.before!==0&&fact.delta!==0?(fact.delta/Math.abs(fact.before)*100):null
+  const percentage=Number.isFinite(rate)?'（'+(rate>0?'+':'')+rate.toFixed(2)+'%）':''
+  return `开发集 ${cite(baseline.id)} → ${cite(winner.id)}，${fact.display}${percentage}。`
+}
+
+function storyIntro(record,winner,parent,objective) {
+  const fact=versionStory(record,winner,parent,objective)
+  const idea=fact.idea?`提案思路 · ${h(shorten(fact.idea.replace(/[。！？]$/,''),95))}。 `:''
+  return `${idea}${fact.summary}。`
+}
+
 export function methodOverview(record,chain,objective) {
-  const {read,fmt,direction}=objective
   const winner=chain.at(-1), base=chain[0]
-  if (!winner?.parent || base.id!=='P00' || chain.some(r=>read(r)==null)) return ''
-  const steps=chain.slice(1).map((row,i)=>{
-    const parent=chain[i]
-    const idea=(row.hypothesis??row.receipt?.response?.hypothesis??'').replace(/\s+/g,' ').trim()
-    const parts=idea.split(/[，。；]/).filter(Boolean)
-    if(parts.length>1 && /(?:同时|基础上|前提下)$/.test(parts[0])) parts.shift()
-    const first=parts.shift()??''
-    const name=first.length>33?first.slice(0,32)+'…':first
-    return {row,parent,name:name||'版本 '+row.id+' 的改动',i,idea,
-      intent:name===first?parts.join('，'):idea,
-      change:(read(row)-read(parent))*(direction==='min'?-1:1)}
-  })
-  // Always include the winner. Keep a large regression visible, even if its
-  // descendants subsequently recover. Do not pick unrelated record breakers.
-  const anchors=new Set([steps.at(-1)])
-  for(const step of [...steps].sort((a,b)=>Math.abs(b.change)-Math.abs(a.change))) {
-    if(anchors.size>=4) break
-    anchors.add(step)
-  }
-  const sections=steps.filter(step=>anchors.has(step)).map(main=>({main,others:[]}))
-  for(const step of steps) {
-    if(anchors.has(step)) continue
-    const next=sections.findIndex(s=>s.main.i>step.i)
-    const idx=next===sections.length-1?next:Math.max(0,next-1)
-    sections[idx].others.push(step)
-  }
-  const pair=step=>h(fmt(read(step.parent)))+' → '+h(fmt(read(step.row)))
-  const diff=row=>`<button type="button" class="cite" data-pick="${h(row.id)}" data-technical-diff
-    aria-label="查看 ${h(row.parent)} → ${h(row.id)} 的 Diff">${h(row.id)}</button>`
-  const origin=record.mode==='offline'?'受控提案':'模型提案'
-  const measured=step=>{
-    const {row,parent,change}=step
-    const status=change<0?'退化':change===0?'持平':'改善'
-    const subprecision=change!==0 && fmt(read(parent))===fmt(read(row))
-    return `${cite(parent.id)} → ${diff(row)} 实测<b>${pair(step)}</b>${change<=0||subprecision?
-      '（'+status+(subprecision?' '+Math.abs(change).toPrecision(3):'')+'）':''}`
-  }
-  const section=({main,others})=>{
-    const intent=main.intent?h(main.intent.replace(/^并/,'').replace(/^可/,'预期可'))+'。':''
-    const before=others.filter(step=>step.i<main.i)
-    const after=others.filter(step=>!before.includes(step))
-    const follow=group=>group.length?`<p class="step-notes">${group.map(step=>
-      `${diff(step.row)} ${h((step.idea || step.name).replace(/。$/,''))}`).join('。')}。${group.length>1?'这些版本合计':'这一步'}从
-      ${h(fmt(read(group[0].parent)))} 变为 ${h(fmt(read(group.at(-1).row)))}。</p>`:''
-    return `<section><h3>${h(main.name)}</h3>${follow(before)}
-      <p>${intent}${codeChange(main.row.change)}${measured(main)}。</p>${follow(after)}</section>`
-  }
+  if (!winner?.parent || base.id!=='P00') return ''
+  const index=new Map(chain.map(row=>[row.id,row]))
+  const stages=localStages(record,[],chain,objective)
+  const anchors=new Set(stages.flatMap(stage=>stage.versions))
   return `<div class="method-story">
-    <p class="journey winning-path" aria-label="开发最佳路径">${[cite(base.id),...steps.map(s=>diff(s.row))].join('<span class="arrow"> → </span>')}</p>
-    <small>方法与预期取自${origin}，点击版本查看 Diff。实测比较整个版本，单项贡献尚未验证。</small>
-    ${sections.map(section).join('')}</div>`
+    <header><h2>开发最佳的算法演进</h2><p>${storyIntro(record,winner,index.get(winner.parent),objective)}
+      ${resultLead(record,base,winner,objective)}</p></header>
+    <p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>anchors.has(row.id)?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>
+    ${stages.map(stage=>{
+      const row=index.get(stage.versions[0])
+      const parent=index.get(row.parent)
+      const fact=versionStory(record,row,parent,objective)
+      return `<section id="story-${h(row.id)}"><h3>${h(stage.title)}</h3>
+        <p>${fact.summary}。${fact.display?` ${cite(parent.id)} → ${stepLink(row)} 实测 <b>${fact.display}</b> · ${fact.difference}。`:''}</p>
+        ${stage.assumption?`<p><small>${h(stage.assumption)}</small></p>`:''}</section>`
+    }).join('')}
+    <small>实测来自整版比较，单项改动的贡献待对照验证。</small></div>`
 }
 
 // Only state changes visible in both literal diff excerpts. Other descriptions
 // come from hypotheses, never from inferred code execution or reference IDs.
 function codeChange(change) {
-  if(!change?.before||!change.after) return ''
+  if(typeof change?.before!=='string'||!change.after) return ''
   const oldLines=change.before.split('\n')
   const newLines=change.after.split('\n')
   for(const line of newLines) {
@@ -414,16 +427,24 @@ function codeChange(change) {
     const old=oldLines.find(s=>s.startsWith(rhs[1])&&s.endsWith(rhs[4]))
     const value=old?.slice(rhs[1].length,old.length-rhs[4].length)
     if (!value || !/^\d+(?:\.\d+)?$/.test(value) || value===rhs[3]) continue
-    return `<code>${h(rhs[2])}</code> 从 ${h(value)} 调至 ${h(rhs[3])}。`
+    return `<code>${h(rhs[2])}</code> 从 ${h(value)} 调至 ${h(rhs[3])}`
   }
   const choice=/^(\w+) = ([\d.]+) if (.+) else ([\d.]+)$/m
   const prior=change.before.match(choice), next=change.after.match(choice)
   if(prior && next && prior[1]===next[1] && prior[3]===next[3]) {
-    return `<code>${h(prior[1])}</code> 的两档取值从 ${prior[2]} 和 ${prior[4]} 改为 ${next[2]} 和 ${next[4]}。`
+    return `<code>${h(prior[1])}</code> 的两档取值从 ${prior[2]} 和 ${prior[4]} 改为 ${next[2]} 和 ${next[4]}`
   }
   const count=change.before.match(/^for (\w+) in range\((\d+)\):$/m)
   const loop=change.after.match(/^while [\w.]+\(\) < (\w+):$/m)
-  if(count && loop) return `循环由固定 ${h(count[2])} 次改为按 <code>${h(loop[1])}</code> 截止。`
+  if(count && loop) return `循环由固定 ${h(count[2])} 次改为按 <code>${h(loop[1])}</code> 截止`
+  const declared=/^\s*(?:def|class) ([A-Za-z_]\w*)\s*[(.:]/gm
+  const removed=new Set([...change.before.matchAll(declared)].map(match=>match[1]))
+  const added=[...change.after.matchAll(declared)].map(match=>match[1]).filter(name=>!removed.has(name))
+  if (added.length) return `Diff 新增定义 <code>${h([...new Set(added)].slice(0,3).join('、'))}</code>`
+  const fixed=/^for (\w+) in range\((\d+)\):$/gm
+  const previousLoops=[...change.before.matchAll(fixed)],loops=[...change.after.matchAll(fixed)]
+  if(previousLoops.length===1&&loops.length===1&&previousLoops[0][1]===loops[0][1]&&previousLoops[0][2]!==loops[0][2])
+    return `Diff 中循环上限从 ${h(previousLoops[0][2])} 调至 ${h(loops[0][2])}`
   const imported=change.after.match(/^from ([\w.]+) import (\w+)$/m)
-  return imported?`代码引入 <code>${h(imported[1]+'.'+imported[2])}</code>。`:''
+  return imported&&!change.before.includes(imported[0])?`代码引入 <code>${h(imported[1]+'.'+imported[2])}</code>`:''
 }

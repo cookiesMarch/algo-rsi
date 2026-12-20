@@ -87,7 +87,9 @@ def test_development_winner_and_delivery_are_independent():
           assert.match(html,/保留基线 P00/)
           assert.match(html,/独立复评未通过/)
           assert.match(html,/有效迭代上限/)
-          assert.match(html,/id="curve" open/)
+          assert.match(html,/id="curve"/)
+          assert.doesNotMatch(html,/id="curve" open/)
+          assert.equal(html.split('保留基线 P00').length,2)
           assert.equal((html.match(/data-pick="P00"[^>]*aria-pressed="true"/g)||[]).length,2)
           assert.doesNotMatch(html,/undefined|NaN/)
         }
@@ -180,5 +182,6 @@ def test_ordinary_project_lead_shows_a_short_escaped_goal():
         const html=project.outcome(run,rows,rows[0])
         assert.match(html,/&lt;目标&gt; 配送.*…<\/p>/)
         assert.doesNotMatch(html,/<目标>|完整末尾/)
+        assert.equal(html.split('&lt;目标&gt;').length,2)
         assert.doesNotMatch(files.report({...single,...done},'P00'),/&lt;goal&gt;/)
     """)

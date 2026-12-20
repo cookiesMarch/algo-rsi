@@ -22,6 +22,7 @@ from algo_rsi.limits import MAX_SEARCH_CALLS
 
 from . import (
     batch,
+    business,
     environment,
     frozen,
     generated,
@@ -306,6 +307,8 @@ class Projects:
                 record.get("preflight", {}).pop("feasibility", None)
             cfg = record["config"]
             files = history.snapshot(folder, record)
+            if "business" not in record and (view := business.project(files, cfg)):
+                record["business"] = view
             if technical := self.overview.view(folder, record, files):
                 record["technicalOverview"] = technical
             if report:
@@ -342,7 +345,7 @@ class Projects:
         raise self.problem(404, "未知的项目操作")
 
     def comparison_plan(self, body, *, baseline, model_seed):
-        """Plan a local matched comparison using a registered baseline receipt."""
+        """Match model draws locally. None measures a fresh baseline normally."""
         return self._write("plan", body, comparison=(baseline, model_seed))
 
     def write(self, path, body):
@@ -418,6 +421,8 @@ class Projects:
             }
             if preset:
                 result["quickstart"] = preset
+            if view := business.project(files, meta["config"]):
+                result["business"] = view
             if frozen.designer_local(files):
                 result["designerLocal"] = True
                 if message := frozen.block_reason(files, meta["config"]):
@@ -504,9 +509,10 @@ class Projects:
                     baseline, model_seed = comparison
                     model_policy = model_policy | {"seed": model_seed}
                     routing.validate(model_policy)
-                    config, replay_record = self._comparison_receipt(
-                        files, config, baseline
-                    )
+                    if baseline is not None:
+                        config, replay_record = self._comparison_receipt(
+                            files, config, baseline
+                        )
                 plan = search.prepare(
                     files,
                     config,
@@ -583,6 +589,8 @@ class Projects:
                         "qualityContext",
                         "researchPolicy",
                         "exchangePolicy",
+                        "dispatchPolicy",
+                        "business",
                         "controllerPolicy",
                         "candidateWorkers",
                         "solveSlots",

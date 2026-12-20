@@ -342,7 +342,7 @@ for e in [{"type":"thread.started","thread_id":"local"},
             "judge.py",
             "def evaluate",
             "rsi-checks",
-            "0.0625",
+
             "geometry.relax",
             "alphaevolve",
         ):
@@ -359,6 +359,9 @@ for e in [{"type":"thread.started","thread_id":"local"},
                 request["parentScore"]
                 == results[event["parent"]]["metrics"]["radiusSum"]
             )
+        # A real duration can also equal the sentinel from the layout fixture.
+        # Account only for timestamps checked against the trusted host below.
+        timed_occurrences = 0
         for row in request["researchContext"]["memories"]:
             actual = next(e for e in record["events"] if e["id"] == row["id"])
             assert actual["commitOrder"] <= event["dispatchedAfter"]
@@ -373,7 +376,9 @@ for e in [{"type":"thread.started","thread_id":"local"},
                 observation["astFrequencyBuckets"]
                 == actual["mechanismSignals"]["structureProfile"]
             )
+            timed_occurrences += json.dumps(observation["hostSeconds"]).count("0.0625")
             costs_seen.add(row["id"])
+        assert text.count("0.0625") == timed_occurrences
         for ref in policy.get("references", []):
             seen_refs.add(ref["id"])
             assert ref["score"] == results[ref["id"]]["metrics"]["radiusSum"]

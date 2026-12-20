@@ -98,7 +98,7 @@ def _run(executable, args, payload, deadline, limit):
             "--tools",
             "",
             "-o",
-            "json",
+            "json" if "--list-models" in args else "stream-json",
             *args,
         ]
         stdin.write(payload)
@@ -192,7 +192,41 @@ def _usage(data):
 
 def _result(raw, receipt):
     """Validate the final SDK result envelope before decoding its nested response."""
-    event = json.loads(raw, object_pairs_hook=_unique)
+    frames = [
+        json.loads(line, object_pairs_hook=_unique)
+        for line in raw.strip("\r\n").split("\n")
+    ]
+    if not frames or not all(isinstance(f, dict) for f in frames):
+        raise RuleError("invalid_events")
+    event = frames.pop()
+    configured = None
+    reported = set()
+    for item in frames:
+        if item.get("type") == "system":
+            if item.get("model") is not None:
+                if item["model"] != receipt["requested_model"]:
+                    raise RuleError("cli_error")
+                if item.get("subtype") == "init":
+                    configured = item["model"]
+        elif item.get("type") == "assistant":
+            message = item.get("message")
+            if not isinstance(message, dict):
+                raise RuleError("invalid_events")
+            if message.get("model") is not None:
+                if not _valid_model(message["model"]):
+                    raise RuleError("invalid_events")
+                reported.add(message["model"])
+            if not isinstance(message.get("content"), list):
+                raise RuleError("invalid_events")
+            for block in message["content"]:
+                if not isinstance(block, dict) or block.get("type") not in (
+                    "text",
+                    "thinking",
+                ):
+                    raise RuleError("tool_use")
+        else:
+            raise RuleError("invalid_events")
+
     if not isinstance(event, dict) or event.get("type") != "result":
         raise RuleError("invalid_events")
     if (
@@ -224,6 +258,11 @@ def _result(raw, receipt):
         )
     ):
         raise RuleError("tool_use")
+    usage = event.get("usage")
+    if isinstance(usage, dict):
+        server_tools = usage.get("server_tool_use", {})
+        if not isinstance(server_tools, dict) or any(server_tools.values()):
+            raise RuleError("tool_use")
     by_model = event.get("modelUsage", event.get("model_usage", {}))
     if event.get("model_usage", by_model) != by_model:
         raise RuleError("invalid_events")
@@ -234,9 +273,30 @@ def _result(raw, receipt):
         name, stats = next(iter(by_model.items()))
         if not isinstance(stats, dict) or model not in (None, name):
             raise RuleError("invalid_events")
-        if stats.get("webSearchRequests") or stats.get("web_search_requests"):
+        if any(
+            stats.get(key)
+            for key in (
+                "webSearchRequests",
+                "web_search_requests",
+                "webFetchRequests",
+                "web_fetch_requests",
+            )
+        ):
             raise RuleError("tool_use")
         model = name
+    if reported and reported != {model}:
+        raise RuleError("invalid_events")
+    # The CN CLI can confirm the selection but only return a generic
+    # accounting key. Never turn that key into an asserted model identity.
+    if (
+        configured
+        and model == "dfmodel"
+        and reported == {"dfmodel"}
+        and not event.get("model")
+    ):
+        receipt["cli_selection"] = configured
+        receipt["usage_key"] = model
+        model = None
     receipt["usage"] = _usage(event.get("usage"))
     if model is not None:
         if not _valid_model(model):
@@ -289,6 +349,12 @@ class QoderAgent:
                     "1",
                     "-m",
                     self.model,
+                    # Bound long agent-style reasoning for this CLI model only.
+                    *(
+                        ["--thinking", "disabled"]
+                        if self.model == "DeepSeek-Flash"
+                        else []
+                    ),
                 ],
                 payload,
                 started + self.timeout,

@@ -133,7 +133,7 @@ def controller_for(
             config,
             evaluator,
             search,
-            island_selector=None
+            island_selector=search.island_selector
             if getattr(search, "continuous", False)
             else lambda ctx: search.island_for(ctx.iteration),
         )

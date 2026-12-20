@@ -115,13 +115,17 @@ export function delivery(record,versions,selected,downloads,part) {
   const objective=displayObjective(record)
   const single=singleDataset(record)
   const packing=signedPackingGap(record)
-  const decision=live?(record.frozen?'复评中':'搜索中'):record.status==='interrupted'?'运行中断':
-    single?'实验最佳 '+winner.id:selected==='P00'?'保留基线 P00':selected?'推荐 '+selected:'无推荐版本'
   const offline=record.mode==='offline'
   const test=record.testReport??record.generalization
   const verified=record.status==='completed' && selected && selected!=='P00' && !record.supplement &&
     test?.passed===true
-  const validationStatus=single?'泛化未验证':validation(record)
+  const validationStatus=packing&&single?'仅验证本次固定实例':single?'泛化未验证':validation(record)
+  const finalDecision=record.status==='interrupted'?'运行中断，未形成推荐。':
+    validationStatus+'，'+(selected==='P00'?'保留基线 P00':selected?'推荐 '+selected:'无推荐版本')+'。'
+  const finalHeading=`<strong class="${verified?'ok':''}">${h(finalDecision)}</strong>`
+  const developerBest=!single&&winner.id!==selected&&winner.id!=='P00'?
+    `<span class="alternate">开发最佳 ${h(winner.id)}</span>`:''
+  const links=downloads?`<div class="delivery-actions">${downloads}</div>`:''
   const reason=test?.reason?
     (Object.hasOwn(testReasons,test.reason)?testReasons[test.reason]:test.reason):
     !single&&!live&&!record.supplement&&validationStatus==='独立测试集未开封'?
@@ -129,30 +133,26 @@ export function delivery(record,versions,selected,downloads,part) {
   if (part==='results') return `<div class="delivery scorecard">
     ${datasetResults(record,winner,single?'实验最佳':'开发最佳',validationStatus,true)}
     ${solutionReview(record,winner)}
-    ${single&&!packing?'<p class="note">泛化未验证</p>':''}
     <div class="decision-notes"><span>${objective.metric?h(objective.label)+direction(objective):'开发集主分'+direction(config)}</span>${targetResult(record,winner)}</div>
     ${reason&&!record.supplement?`<p class="decision-basis">${h(reason)}</p>`:''}
     <div class="delivery-actions">
       ${downloads}<button type="button" class="secondary" data-report-download="${h(single?'':selected)}">下载实测结果 JSON</button>
     </div>
   </div>`
-  const alternate=winner.id!==selected && !single && winner.id!=='P00'?
-    `<span class="alternate">开发最佳 ${h(winner.id)}</span>`:''
   const goal=packing?
     `在单位正方形内放置 ${record.baseline.artifacts.circles.length} 个互不重叠、允许相切的圆，使半径总和最大。`:
-    part==='lead'&&!record.study?(config.goal??'').replace(/\s+/g,' ').trim():''
-  const headline=record.status==='interrupted'?decision:winner.id==='P00'&&single?
-    '尚无改善 · 基线 P00':live&&!record.frozen?'当前最佳 '+winner.id:decision
+    part==='lead'&&!record.study?(record.business?.goal??config.goal??'').replace(/\s+/g,' ').trim():''
+  const headline=record.status==='interrupted'?finalDecision:winner.id==='P00'?'尚无改善 · 基线 P00':'实验最佳 '+winner.id
   const chars=[...goal]
   const excerpt=chars.length>72?chars.slice(0,72).join('')+'…':goal
   return `<div class="delivery result-intro">
     <header class="heading"><h1>${h(record.displayTitle||config.title||'进化结果')}</h1>
       ${offline?'<span class="badge">离线回放 · 未调用模型</span>':''}</header>
     ${excerpt?`<p class="note">${h(excerpt)}</p>`:''}
-    <div class="result-lead">
-      <div class="result-verdict"><strong class="${verified?'ok':''}">${h(headline)}</strong>
-        ${single?'':'<small>'+h(validationStatus)+'</small>'}${alternate}</div>
-      <div class="result-deltas">${datasetHighlights(record,winner)}${part==='lead'?runHighlights(record,versions):''}</div>
+    ${live?'':`<div class="delivery-recommendation"><div>${single?
+      `<strong>${h(headline)}</strong>`:finalHeading}${developerBest}</div>${links}</div>`}
+    <div class="result-lead${live?' live-result':''}">
+      <div class="result-deltas">${datasetHighlights(record,winner)}${part==='lead'&&!live?runHighlights(record,versions):''}</div>
     </div>
     ${part==='lead'?'':`<div class="decision-notes">${targetResult(record,winner)}
       ${!live && record.reason?`<span>${h(stopReason(record))}</span>`:''}</div>${statistics(record,versions)}`}

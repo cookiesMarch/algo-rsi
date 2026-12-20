@@ -56,15 +56,16 @@ const check=(html,texts)=>{
 
 def test_registered_scope_and_preview_are_visible_before_authorizing():
     render(r"""
-    for(const html of [planPage(base),confirmation(base)])
-      check(html,['可进化','只读','受保护','interfaces.py','&lt;preview&gt;','operators.py',
-        '原始数据','独立测试集','评测器','可信基线的算子汇总','平台复核的候选求解时间',
-        '候选算法自报的运行统计仅在本地展示'])
-    check(planPage(base),['ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
-    for (const render of [planPage,confirmation]){
-      check(render({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
-      check(render({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
-    }
+    const authorization=confirmation(base)
+    check(authorization,['可进化','只读','受保护','interfaces.py','&lt;preview&gt;','operators.py',
+      '原始数据','独立测试集','评测器','可信基线的算子汇总','平台复核的候选求解时间',
+      '候选算法自报的运行统计仅在本地展示'])
+    assert.equal(authorization.split('&lt;preview&gt;').length,2)
+    const page=planPage(base)
+    check(page,['改动边界与业务规则','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
+    assert.doesNotMatch(page,/首轮发送预览|&lt;preview&gt;|&lt;contract&gt;/)
+    check(confirmation({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
+    check(confirmation({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
     const rows=versions(record)
     const execution={modelStart:0,modelEnd:1,waitStart:1.2,slotStart:3.2,solveStart:4,solveEnd:9}
     check(outcome(record,rows,{...rows[1],execution},{}),['提案 1.000 秒','等待求解 2.000 秒','批量求解与校验 5.000 秒'])
@@ -130,7 +131,7 @@ def test_overview_groups_observations_by_actual_component():
       changedComponents:[],changedFiles:['policy.py'],explorationType:'parameter'}
     const run={...record,events:[...record.events,repeat,fallback]}
     const html=researchOverview(run,versions(run))
-    check(html,['最佳分支</h3>','算法改动','&lt;iterate&gt;</b><small> · 2 个可比较版本',
+    check(html,['开发最佳的算法演进</h2>','算法改动','&lt;iterate&gt;</b><small> · 2 个可比较版本',
       'policy.py</b><small> · 1 个可比较版本','data-pick="P02"','总距离 10 → 8',
       '缩短 2','提案任务统计','<td>搜索流程</td><td>1 / 1</td>',
       '整个版本相对父代的实测变化'])

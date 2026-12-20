@@ -739,7 +739,11 @@ def test_legacy_adaptive_plan_and_unknown_policy(app):
     current = search.prepare(TASK, config, strategy, 4)
     assert "Try a different" not in sample(current)[0]
     assert current["exchangePolicy"] == 1
-    previous = {k: v for k, v in current.items() if k != "exchangePolicy"}
+    assert current["dispatchPolicy"] == 1
+    recent = {k: v for k, v in current.items() if k != "dispatchPolicy"}
+    result = search.prepare(TASK, config, strategy, 4, replay_record=recent)
+    assert result == recent | {"token": result["token"]}
+    previous = {k: v for k, v in recent.items() if k != "exchangePolicy"}
     restored = search.prepare(TASK, config, strategy, 4, replay_record=previous)
     assert restored["token"] != current["token"]
     assert restored == previous | {"token": restored["token"]}
@@ -748,6 +752,8 @@ def test_legacy_adaptive_plan_and_unknown_policy(app):
         old | {"researchPolicy": 1},
         current | {"researchPolicy": True},
         current | {"exchangePolicy": True},
+        current | {"dispatchPolicy": True},
+        previous | {"dispatchPolicy": 1},
         old | {"exchangePolicy": 1},
     ):
         with pytest.raises(ValueError):

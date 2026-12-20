@@ -146,14 +146,11 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
   const pins=data.environment?.dependencies??[]
   return `<div class="intake-readout">
     <h3>${needsRules?'求解与评分怎么接起来？':'当前实验规则'}</h3>
-    ${current.entry||current.development?`<p>${current.entry?`由 ${code(current.entry)} 求解`:'待选求解入口'}，
-      ${current.development?`用 ${code(current.development)} 比较结果。`:'待选开发集。'}
-      ${current.test?`冻结开发最佳后，用 ${code(current.test)} 独立复评。`:''}</p>`:''}
-    ${current.evaluator?`<p>复用 ${code(current.evaluator)}，主分${h(direction)}。
-      ${current.goal?h(clip(current.goal)):expression?'评分表达式为 '+h(clip(expression))+'。':''}</p>`:
+    ${current.evaluator?`<p>复用 ${code(current.evaluator)}。</p>`:
       '<p>还需要定义评分和无效解的判定，然后生成可核对的评测器。</p>'}
-    ${constraints?`<p>从现有评测代码识别到的约束待试跑确认。${h(clip(constraints))}</p>`:''}
-    ${full&&!constraints&&current.description?`<p>${h(clip(current.description,124))}</p>`:''}
+    ${current.goal&&(!isOriginal('goal')||full&&!meta.business)?`<p>${h(clip(current.goal))}</p>`:''}
+    ${constraints&&!meta.business&&!current.constraints?`<p>静态识别的约束待试跑确认。 ${h(clip(constraints))}</p>`:''}
+    ${full&&!meta.business&&!constraints&&current.description?`<p>${h(clip(current.description,124))}</p>`:''}
     ${full?'<p>沿用登记的评分、硬约束和修改范围。</p>':''}
     ${pending.length?`<div class="intake-decisions"><h4>先确认</h4><ul>
       ${pending.map(key=>`<li>${h(questions[key])}${!['evaluator','constraints'].includes(key)&&issues.get(key)?
@@ -163,6 +160,8 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
     ${!locked&&needsRules&&canDesign&&hasJudgeCandidate?action('evaluator','选择已有评测器','link'):''}
     ${rulesVisible?'':businessGuards(current,meta)}
     <details id="intake-evidence"><summary>识别依据与当前配置</summary>
+      ${expression?`<p>评分表达式 ${h(clip(expression))}</p>`:''}
+      ${constraints&&(meta.business||current.constraints)?`<p>静态识别的约束待试跑确认。 ${h(clip(constraints))}</p>`:''}
       <div class="intake-fields">${detailsRows}
         <div>运行环境<div>${h(pins.length?'uv · '+pins.join('、'):'Python 3.12 · 标准库与项目模块')}</div></div>
       </div>

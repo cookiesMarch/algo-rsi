@@ -1,9 +1,9 @@
-import {researchJournal,methodOverview,researchMemory,researchOverview,technicalOverview} from './research.js'
+import {researchJournal,methodOverview,researchMemory,researchOverview,technicalOverview,versionStory} from './research.js'
 import {isNativeStudy,meanGainPct,studyScoreLabel} from './gh-results.js'
 import {chart,displayObjective,mountCurve,packingGap,signedPackingGap} from './curve.js'
 import {sampleNote} from './gallery.js'
 import {h, option} from './ui.js'
-import {mountTree,nodeState, revealSelection, score} from './lineage.js'
+import {mountTree,revealSelection, score} from './lineage.js'
 
 const fmt = v=>Number.isFinite(v)?Number(v.toPrecision(8)).toLocaleString('zh-CN',{maximumSignificantDigits:8}):'—'
 const seconds = v=>Number.isFinite(v)&&v>=0?(v<.01 && v!==0?'<0.01':String(+v.toFixed(2)))+' 秒':'—'
@@ -176,7 +176,7 @@ export function datasetResults(record,winner,label,status,compact=false) {
     const kept=record.status!=='running' && record.selected && record.selected!==winner.id
     return `<h3>开发最佳 ${h(winner.id)} · ${attainment}</h3>
       ${gap!=null?`<p>半径总和 <b>${h(precise)}</b>，距已知最佳值 ${bks.toFixed(12)} 的差距为 ${gapText(gap)}。BKS 尚无最优性证明。</p>`:''}
-      <p class="note">${kept?'原记录保留 '+h(record.selected)+'，开发最佳未作为正式推荐。':''}开发集 1 例，无独立测试集，泛化未验证。</p>`
+      <p class="note">${kept?'原记录保留 '+h(record.selected)+'，开发最佳未作为正式推荐。':''}结论仅适用于本次固定实例。</p>`
   }
   const {test,comparable,dev,held,totalDistance,alreadyRate,rate}=datasetComparison(record,winner)
   const name=studyScoreLabel(record.study,'')
@@ -322,8 +322,7 @@ function overview(record,rows) {
   const objective=displayObjective(record)
   const shownScore=row=>objective.metric?h(objective.label)+' '+h(objective.fmt(objective.read(row))):
     studyScoreLabel(record.study)+' '+fmt(score(row))
-  const methods=objective.metric || (!record.study && record.strategy?.qualitySearch)?
-    methodOverview(record,chain,objective):''
+  const methods=methodOverview(record,chain,objective)
   const secondary=(!methods&&first&&first!==winner)||same.length||worst||failures.length||guardNote
   return `<div class="stories">
     ${methods || (parent?`<section><h3>${summary} · ${directionTitle(winner)}</h3>
@@ -333,6 +332,8 @@ function overview(record,rows) {
       ${visual(record,rows[0],winner)}
       </section>`:`<section><h3>${record.status==='running'?'等待有效改善':'保留基线'}</h3>
          <p>${link(rows[0])} ${shownScore(rows[0])}，${rows.length>1?'尚无已验证的开发改善。':'没有已完成的候选。'}</p></section>`)}
+    ${methods?visual(record,rows[0],winner):''}
+    ${methods&&winner.change?.after?`<details><summary>最佳版本改动摘录</summary>${observed(record,parent,winner)}</details>`:''}
     ${secondary?'<details><summary>其他探索与失败</summary>':''}
     ${!methods&&first&&first!==winner?`<section><h3>首次改善 · ${directionTitle(first)}</h3>
       ${observed(record,index.get(first.parent),first)}</section>`:''}
@@ -373,29 +374,28 @@ export function programList(record,rows,chosen,sort='best',filter='all') {
     ${Object.entries(values).map(([k,v])=>option(k,v,current)).join('')}</select>`
   return `<div class="program-tools"><span>${sorted.length} 个版本</span>
       ${controls('sort','排序',ordering,sort)}${controls('filter','筛选',filters,filter)}</div>
-    ${sorted.length?`<div class="program-table"><table><thead><tr><th>版本与时间</th><th>${h(objective.metric?objective.label:studyScoreLabel(record.study))}</th>${points?'<th>访问顺序</th>':''}<th>探索摘要</th></tr></thead>
+    ${sorted.length?`<div class="program-table"><table><thead><tr><th>版本与时间</th><th>${h(objective.metric?objective.label:studyScoreLabel(record.study))}</th>${points?'<th>访问顺序</th>':''}<th>相对父代</th><th>代码改动</th><th>状态</th></tr></thead>
     <tbody>${sorted.map(r=>{
       const at=stamp(r.at??(r.id==='P00'?record.confirmedAt??record.createdAt:null))
+      const fact=versionStory(record,r,index.get(r.parent),objective)
       return `<tr data-row="${h(r.id)}" class="${r.id===chosen.id?'chosen':''}"><td>${link(r)}
-        <time>${h(at)}</time></td><td><b class="value-chip ${improves(r)?'better':valid(r)?'':'miss'}">${valid(r)?objective.metric?h(objective.fmt(objective.read(r))):fmt(score(r)):h(nodeState(r))}</b></td>
+        <time>${h(at)}</time></td><td>${h(objective.fmt(fact.after))}</td>
         ${points?`<td>${route(points,r,true)}</td>`:''}
-        <td>${r.parent?`<small>${h(r.parent)} → ${h(r.id)}${r.island?' · 岛 '+h(r.island):''}</small>`:''}
-        ${r.id==='P00'?'原始算法':!valid(r)&&r.evaluation?.feedback?h(r.evaluation.feedback):
-          h(hypothesis(r) || r.reason || nodeState(r))}</td></tr>`
+        <td>${r.parent?`<small>${h(r.parent)}</small> ${fact.difference}`:'—'}</td>
+        <td>${fact.summary}</td><td><span class="value-chip ${improves(r)?'better':valid(r)?'':'miss'}">${h(fact.status)}</span></td></tr>`
       }).join('')}</tbody></table></div>`:'<p>没有符合条件的版本。</p>'}`
 }
 
 const panels={overview:'探索概述',tree:'进化',programs:'程序'}
 export function exploration(record,rows,chosen,tree,results='',technicalDetails=null) {
   const tabs=results?{overview:'AI 概述',tree:'进化过程',programs:'程序版本',results:record.status==='running'?'当前结果':'最终结果'}:panels
-  const story=technicalDetails?technicalOverview(record,rows,
-    studyScoreLabel(record.study)):record.study?.algorithmMode==='full'?researchOverview(record,rows):overview(record,rows)
+  const story=technicalDetails?technicalOverview(record,rows):record.study?.algorithmMode==='full'?researchOverview(record,rows):overview(record,rows)
   const memory=researchMemory(record,rows,displayObjective(record))
-  return `${circleComparison(record,rows)}${chart(rows,chosen,record,!technicalDetails)}<div class="explore">
+  return `${circleComparison(record,rows)}${chart(rows,chosen,record,record.status==='running')}<div class="explore">
     <div class="explore-tabs" role="group" aria-label="探索视图">
       ${Object.entries(tabs).map(([key,title])=>`<button type="button" data-explore="${key}">${title}</button>`).join('')}
     </div>
-    <div data-panel="overview">${memory}${story}</div>
+    <div data-panel="overview">${story}${memory?'<details><summary>研究记忆</summary>'+memory+'</details>':''}</div>
     <div data-panel="tree" hidden>${tree}</div>
     <div data-panel="programs" hidden></div>
     ${results?`<div data-panel="results" hidden>${results}</div>`:''}
@@ -427,21 +427,29 @@ function reportEvidence(record,rows,selected) {
 
 // Preserve the current view across version fetches and live updates. Never mutate the journal.
 let view
+export function setExplorationTab(tab,runId) {
+  if (view?.id!==runId) view={id:runId,sort:'best',filter:'all'}
+  view.tab=tab
+  if (tab==='programs') view.filter='all'
+}
 export function mountExploration(article,record,rows,chosen) {
   mountCurve(article,rows,chosen,record)
   const group=article.querySelector('.explore')
   if (!group) return
-  if (view?.id!==record.id || !view) {
-    view={id:record.id,tab:record.status==='running'?'tree':'overview',sort:'best',filter:'all'}
+  if (view?.id!==record.id || (view.status==='running' && record.status!=='running' && view.tab==='tree')) {
+    setExplorationTab(record.status==='running'?'tree':'overview',record.id)
   }
+  view.status=record.status
   const showTree=mountTree(group,record.id,chosen.id)
   const list=group.querySelector('[data-panel="programs"]')
   const drawList=()=>{list.innerHTML=programList(record,rows,chosen,view.sort,view.filter)}
   const show=()=>{
     for(const b of group.querySelectorAll('[data-explore]')) b.setAttribute('aria-pressed',String(b.dataset.explore===view.tab))
     for(const el of group.querySelectorAll('[data-panel]')) el.hidden=el.dataset.panel!==view.tab
+    const treeActive=view.tab==='tree'
+    article.querySelector('#curve')?.toggleAttribute('open',treeActive)
     if(view.tab==='programs') drawList()
-    if(view.tab==='tree') { showTree(); revealSelection() }
+    if(treeActive) { showTree(); revealSelection() }
   }
   group.addEventListener('click',e=>{
     const download=e.target.closest('[data-report-download]')
@@ -458,11 +466,10 @@ export function mountExploration(article,record,rows,chosen) {
     const target=e.target.closest('[data-explore]')
     if(target) {
       view.tab=target.dataset.explore
-      if (view.tab==='tree' && record.technicalOverview) article.querySelector('#curve')?.setAttribute('open','')
       show()
     }
     const tr=e.target.closest('[data-row]')
-    if(tr&&!e.target.closest('button')) tr.querySelector('.cite').click()
+    if(tr&&!e.target.closest('button,a,select')) tr.querySelector('.cite').click()
   })
   list.addEventListener('change',e=>{
     const key=e.target.dataset.list
@@ -511,24 +518,10 @@ export function observations(record,rows) {
 }
 
 export function baselineAside(plan) {
-  const cfg=plan.config??plan.inputs
-  const packing=signedPackingGap(plan)
-  const tests=plan.selftest
-  const summary=plan.study?.algorithmMode==='full'?'登记运行器逐例复核，未运行自定义正反例':tests?.status==='passed'?'正反例均符合预期':tests?.status==='failed'?'存在与预期不符的判定':
-    tests?.status==='error'?'评测器运行错误':tests?.status==='incomplete'?'只测了一类示例':'未执行正反例自测'
+  const failed=plan.selftest?.status==='failed'||plan.selftest?.status==='error'
   return `<div class="ledger copilot-plan">
-     <h2>AI 实验设计师 · 启动前核对</h2>
-     <h3>项目与环境</h3><p>${h(cfg.title??'双文件')} · ${h(plan.preflight?.python??'Python')}</p>
-     <p>${h(plan.approvedDependencies?.length?'uv · '+plan.approvedDependencies.join('、'):plan.config?'标准库与项目模块':'受限 Python')}</p>
-     ${plan.config?`<h3>评测器自测</h3><p>${summary}</p>
-       ${tests?.rows?.length?`<details><summary>查看 ${tests.rows.length} 项结果</summary>${tests.rows.map(r=>
-         `<p>${h(r.name)} · 预期 ${h(r.expectedScore??'拒绝')} · 实际 ${h(r.status==='error'?'执行错误':r.score??'拒绝')} ${h(r.feedback??'')}</p>`).join('')}</details>`:''}`:''}
-     <h3>原版基线</h3>${packing?
-       `<p>半径总和 <b>${radiusSum(plan.baseline).toFixed(6)}</b> · 越高越好</p>
-       <p>距 BKS ${gapText(packingGap(plan,plan.baseline),4)}</p>`:
-       `<p>开发集主分 <b>${fmt(plan.baseline.score)}</b> · ${cfg.direction==='min'?'越低越好':'越高越好'}</p>
-       <p>${Object.entries(plan.baseline.metrics??{}).map(([key,v])=>h(key)+' '+fmt(v)).join(' · ')}</p>`}
-     <p>${cfg.test||plan.testCount?'独立测试集未启封':'未配置独立测试集'}</p>
-     <button type="button" class="secondary" data-act="edit">调整实验定义</button>
+    <p>${failed?'修正评测器并重新自测后，可继续核对启动条件。':
+      '确认基线和启动条件后，即可核对预算与授权。'}</p>
+    <button type="button" class="secondary" data-act="edit">调整实验定义</button>
   </div>`
 }

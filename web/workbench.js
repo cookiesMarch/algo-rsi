@@ -1,6 +1,6 @@
 import {displayObjective,signedPackingGap} from './curve.js'
 import {phasedSearch,strategyInput} from './strategy.js'
-import {baselineReport, confirmation} from './preflight.js'
+import {baselineReport,confirmation,problemPresentation} from './preflight.js'
 import {studyBaseline} from './gh-results.js'
 import {details, h, icon} from './ui.js'
 import {archive, projectExamples, projectRecord, runLink} from './gallery.js'
@@ -158,7 +158,8 @@ function frozenSearch(record,s) {
     ['精英档案容量',s.archive],['特征分箱',s.bins],['探索',pct(s.exploration)],
     ['精英利用',pct(s.exploitation)],['加权采样',pct(s.weighted)],
     ['迁移间隔（代）',s.migrationInterval],['迁移比例',pct(s.migrationRate)],
-    ['单独跟进新最佳',s.followNewBest?'开启':s.iterations?'关闭':null],
+    record.dispatchPolicy===1 && s.islands>1 && s.migrationRate>0 && ['迁移时机','按周期迁移，刷新最佳后可提前',true],
+    record.dispatchPolicy===1 && s.islands>2?['选岛','优先覆盖各岛，允许跟进新最佳后补位']:['单独跟进新最佳',s.followNewBest?'开启':s.iterations?'关闭':null],
     q && ['参考程序上限',q.referenceLimit],q && ['上下文版本',q.version],
     q?.referenceFormat && ['参考形式',q.referenceFormat==='mechanisms'?'算法机制':q.referenceFormat],
     ['设计任务分配',frozenTasks(record),true]
@@ -168,6 +169,7 @@ function frozenSearch(record,s) {
 export function frozenDefinition(record) {
   const upload=!record.config && record.inputs
   const cfg=record.experiment??record.config??record.inputs
+  const problem=problemPresentation(record)
   const s=record.strategy??upload?.strategy??{}
   const study=record.study, env=cfg.environment, base=record.baseline?.artifacts
   const benchmark=base?.benchmark
@@ -194,25 +196,36 @@ export function frozenDefinition(record) {
   return `<div class="frozen-definition">
     <div class="page-title"><div><h1>实验定义</h1>${title?h(title)+' · ':''}冻结记录</div>
       ${upload||record.showcase?'':'<button type="button" class="secondary" data-frozen-reuse>基于此配置新建实验</button>'}</div>
-    <h2>目标与约束</h2>
+    <h2>问题与目标</h2>
     ${frozenFacts([
-      ['优化目标',cfg.goal,true],
-      ['业务目标',[objective.label,directions[objective.direction]].filter(Boolean).join(' · ')],
-      ['主分',[score,directions[cfg.direction]].filter(Boolean).join(' · ')],
-      packing && ['本地参考值 BKS',record.baseline.metrics.bks],
-      ['问题描述',cfg.description,true],['硬约束',cfg.constraints||checks,true],
-      cfg.soft && ['软约束',cfg.soft,true],
+      ['问题描述',problem.description,true],
+      ['优化目标',problem.goal,true],
+      (problem.constraints||checks) && ['硬约束',problem.constraints||checks,true],
+      problem.soft && ['软约束',problem.soft,true],
       !upload && ['搜索保护 · 相对开发集基线',guards(cfg.searchGuards)],
       cfg.test && ['复评保护 · 相对独立测试集基线',guards(cfg.guards)],
       cfg.test && ['独立复评',upload?'冻结后逐例无退化且总分严格改善':'冻结后主分须严格改善']
     ])}
-    <h2>数据与评测</h2>
+    <h2>输入与可进化范围</h2>
     ${frozenFacts([
       ['开发集',upload?dataset(upload.format?.toUpperCase(),record.count):
         dataset(cfg.development,base?.instances?.length)],['独立测试集',holdout],
-      ['求解入口',cfg.entry],['评测器',upload?record.experiment?.evaluator:cfg.evaluator],
-      cfg.checker && ['检查器',cfg.checker],['可进化范围',cfg.targets?.join('、'),true]
+      ['可进化范围',cfg.targets?.join('、'),true]
     ])}
+    <details><summary>评分、接口与运行条件</summary>${frozenFacts([
+      ['主分',[score,directions[cfg.direction]].filter(Boolean).join(' · ')],
+      objective.metric && ['业务指标',[objective.label,directions[objective.direction]].filter(Boolean).join(' · ')],
+      packing && ['本地参考值 BKS',record.baseline.metrics.bks],
+      problem.interface && ['输入与输出',problem.interface,true],
+      problem.restrictions && ['运行条件',problem.restrictions,true],
+      ['求解入口',cfg.entry],['评测器',upload?record.experiment?.evaluator:cfg.evaluator],
+      cfg.checker && ['检查器',cfg.checker]
+    ])}</details>
+    ${record.business?`<details><summary>原始项目定义</summary>${frozenFacts([
+      ['问题描述',cfg.description,true],['优化目标',cfg.goal,true],
+      cfg.constraints && ['硬约束',cfg.constraints,true],cfg.soft && ['软约束',cfg.soft,true],
+      cfg.interface && ['输入与输出',cfg.interface,true],cfg.restrictions && ['运行条件',cfg.restrictions,true],
+    ])}</details>`:''}
     <h2>预算与停止条件</h2>
     ${frozenFacts([
       ['单次求解时限',Number.isFinite(limit)?limit+' 秒':legacyClock||null],

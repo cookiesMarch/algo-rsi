@@ -6,7 +6,9 @@ import {sourceViewer,reuseNotice} from './frozen-source.js'
 import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure,configureSolve} from './strategy.js'
 import {revealSelection} from './lineage.js'
-import {baselineAside,mountExploration} from './exploration.js'
+import {baselineAside,mountExploration,setExplorationTab} from './exploration.js'
+import {versionStory} from './research.js'
+import {problemPresentation} from './preflight.js'
 import {mountStudy} from './gh-results.js'
 import {
   choices, planPage, examples, fileTree, guard, ledger, outcome, readFolder,
@@ -21,7 +23,8 @@ const run=params.get('run')
 const renderSource=sourceViewer(api)
 const ticket=params.get('draft')
 if (ticket) history.replaceState(null,'','/projects')
-const configFields=['title','description','goal','direction','entry','evaluator','development','test']
+const configFields=['title','description','goal','direction','entry','evaluator','development','test','constraints','soft']
+const optionalProblemFields=['constraints','soft']
 const state={meta:null,selected:new Set(),index:null,busy:false,plan:null,record:null,pick:null}
 const interacting=()=>$('#curve [data-dragging], #lineage [data-dragging]')
 let timeout
@@ -136,7 +139,12 @@ function retry() {
   $('#folder').click()
 }
 
-const formConfig=()=>Object.fromEntries(configFields.map(k=>[k,$('#'+k).value.trim()]))
+const formConfig=()=>Object.fromEntries([
+  ...configFields.map(k=>[k,$('#'+k).value.trim()]).filter(([key,value])=>value || !optionalProblemFields.includes(key)
+    || Object.hasOwn(state.meta?.config??{},key) || $('#'+key).dataset.edited==='1'),
+  ...['interface','restrictions'].filter(key=>Object.hasOwn(state.meta?.config??{},key))
+    .map(key=>[key,state.meta.config[key]])
+])
 
 function syncVehicleRule(current) {
   const hint=$('#guard-hint')
@@ -147,8 +155,9 @@ function syncVehicleRule(current) {
   const row=[...$('#guards').children].find(el=>el.querySelector('input').value.trim()==='vehicles')
   const search=row?.querySelector('[data-guard-stage=search]').value
   const test=row?.querySelector('[data-guard-stage=test]').value
-  const warning=vehicleWarning({...current,guards:{vehicles:test},searchGuards:{vehicles:search}})
-  const key=JSON.stringify([current.goal,current.description,current.test,search,test])
+  const warning=vehicleWarning({...current,description:[current.description,current.constraints].filter(Boolean).join(' '),
+    guards:{vehicles:test},searchGuards:{vehicles:search}})
+  const key=JSON.stringify([current.goal,current.description,current.constraints,current.test,search,test])
   if (state.confirmedStage!==key) state.confirmedStage=null
   hint.hidden=!warning
   if (!warning) return
@@ -208,6 +217,17 @@ function syncReview() {
     rules.dataset.rendered=markup
     rules.hidden=!markup
   }
+  const business=meta.business
+  const display=$('#business-summary')
+  if (business) {
+    const problem=problemPresentation({...meta,config:current,business:{
+      ...business,
+      ...Object.fromEntries(['description','goal','constraints'].filter(key=>current[key]!==meta.inspectionConfig?.[key]).map(key=>[key,current[key]??'']))
+    }})
+    display.innerHTML=[['问题',problem.description],['优化目标',problem.goal],['硬约束',problem.constraints]]
+      .filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+h(value)+'</p>').join('')
+    display.hidden=!display.innerHTML
+  } else display.hidden=true
   $('#dataset-summary').textContent=datasetSummary(meta,current)
   if ($('#intake-summary')) syncIntake(meta,current,summary.join(' · '))
 }
@@ -299,6 +319,7 @@ export function focusReviewField(key) {
   if (el.hidden) return
   const disclosure=el.closest?.('details')
   if (disclosure) disclosure.open=true
+  if (el.closest?.('#business-source')) $('#business-source').open=true
   if (el.id==='dependencies'||el.id==='score-rule'||el.id.startsWith('locked-')) el.tabIndex=-1
   el.scrollIntoView({block:'center'})
   el.focus({preventScroll:true})
@@ -371,7 +392,10 @@ function setup(meta,{skipped,editing=false}={}) {
   fill('evaluator',entries)
   fill('development',data)
   fill('test',data,'仅用开发集')
-  for (const key of configFields) $('#'+key).value=config[key]
+  for (const key of configFields) {
+    $('#'+key).value=config[key]??''
+    delete $('#'+key).dataset.edited
+  }
   meta.bound=meta.bound || files['assistant_judge.py']?.startsWith('# Algo RSI user rules v1\n')===true
   for (const key of configFields) {
     const el=$('#'+key)
@@ -379,11 +403,24 @@ function setup(meta,{skipped,editing=false}={}) {
     else {
       el.readOnly=!!meta.nativeSearch || (meta.bound && key!=='title')
       const text=$('#locked-'+key)
-      text.hidden=!el.readOnly
+      text.hidden=!el.readOnly || !el.value
       text.textContent=el.readOnly?el.value:''
       el.hidden=$('label[for="'+key+'"]').hidden=el.readOnly
     }
   }
+  const projection=problemPresentation(meta)
+  const original=$('#business-source')
+  original.hidden=!meta.business
+  original.open=false
+  if (meta.business) original.append($('#problem-edit'))
+  else original.before($('#problem-edit'))
+  const technical=$('#business-technical')
+  technical.innerHTML=[['输入与输出',projection.interface],['运行条件',projection.restrictions]]
+    .filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+h(value)+'</p>').join('')
+  technical.hidden=!technical.innerHTML
+  const fieldsLocked=!!meta.nativeSearch || meta.bound
+  $('#constraint-options').hidden=fieldsLocked && !config.constraints && !config.soft
+  $('#constraint-options').open=false
   const fixed=$('#entry').disabled
   $('#source-fields').hidden=fixed
   $('#locked-sources').hidden=!fixed
@@ -661,6 +698,7 @@ function drawRun() {
   const row=rows.find(r=>r.id===pick) ?? rows.at(-1)
   const article=$('article'), left=$('.ledger')?.scrollTop??0
   const wasOpen=$('#curve')?.open
+  const priorTab=$('article [data-explore][aria-pressed=true]')?.dataset.explore
   const inspectorOpen=$('.version-inspector')?.open
   const expanded=new Set(Array.from(article.querySelectorAll('details[open]'),d=>d.querySelector('summary').textContent))
   const active=document.activeElement
@@ -686,10 +724,18 @@ function drawRun() {
   const stage=state.stage<2?state.stage:current
   showStep(stage,availableRunStages(record),record.status==='running'?'实验结束后可查看最终结果。':'')
   displayStage(stage)
-  if ($('#curve') && wasOpen!==undefined) $('#curve').open=wasOpen
+  const tab=$('article [data-explore][aria-pressed=true]')?.dataset.explore
+  if (tab===priorTab && $('#curve') && wasOpen!==undefined) $('#curve').open=wasOpen
+  const inspector=$('.version-inspector')
+  if (inspector && state.story===row.id) {
+    const fact=versionStory(record,row,rows.find(item=>item.id===row.parent))
+    inspector.querySelector('summary').insertAdjacentHTML('afterend',
+      `<div class="story-return"><button type="button" class="link" data-act="back-story">← 返回 AI 概述 · ${h(row.id)}</button>
+      <p>${fact.summary}　${fact.display} · ${fact.difference}</p></div>`)
+  }
   if ($('.ledger')) $('.ledger').scrollTop=left
   for (const d of article.querySelectorAll('details')) {
-    if (expanded.has(d.querySelector('summary').textContent)) d.open=true
+    if (d.id!=='curve' && expanded.has(d.querySelector('summary').textContent)) d.open=true
   }
   if (inspectorOpen && $('.version-inspector')) $('.version-inspector').open=true
   if (area && active.hasAttribute('data-pick')) $(area+' [aria-pressed=true]')?.focus({preventScroll:true})
@@ -791,15 +837,32 @@ async function requestOverview() {
 
 async function action(el) {
   const {act,file,pick,removeTarget}=el.dataset
+  if (act==='back-story') {
+    const step=state.story
+    state.story=null
+    setExplorationTab('overview',state.record.id)
+    drawRun()
+    const destination=document.getElementById('story-'+step)??$('[data-panel="overview"]')
+    const focus=destination?.querySelector('[data-story-step]')??destination
+    if (focus) {
+      if (!focus.matches('button')) focus.tabIndex=-1
+      focus.focus({preventScroll:true})
+      focus.scrollIntoView({block:'center'})
+    }
+    return
+  }
   if (pick) {
+    state.story=el.dataset.storyStep??null
+    if (state.story) setExplorationTab('programs',state.record.id)
     await select(state.record,pick)
     if (state.stage<2) changeStage(2)
     const inspector=$('article .version-inspector')
     if (inspector) inspector.open=true
-    const detail=(el.hasAttribute('data-technical-diff')&&$('#version-diff'))||
+    const detail=(state.story&&inspector?.querySelector('[data-act="back-story"]'))||
+      (el.hasAttribute('data-technical-diff')&&$('#version-diff'))||
       inspector?.querySelector('summary')||$('.detail-head')
     if (detail) {
-      if (!detail.matches('summary')) detail.tabIndex=-1
+      if (!detail.matches('summary,button')) detail.tabIndex=-1
       detail.focus({preventScroll:true})
       detail.scrollIntoView({block:'start'})
     }
@@ -873,6 +936,7 @@ form.addEventListener('submit',e=>{
   task(plan)
 })
 form.addEventListener('input',({target})=>{
+  if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
   if (configFields.includes(target.id) || ['approve-deps','trusted'].includes(target.id) ||
       $('#guards').contains(target)) invalidateTests()
   if (target.id==='evaluator' && target.value!==state.meta?.config.evaluator) $('#observed').replaceChildren()
@@ -950,9 +1014,14 @@ function readDraft() {
   return {files:state.meta.files,config:configInput(true),...budget(),checkMode:checkMode(),baseline:state.last?.baseline}
 }
 
-function acceptDefinition({description,goal,direction,targets}) {
-  for (const [key,value] of Object.entries({description,goal,direction})) $('#'+key).value=value
-  state.selected=new Set(targets)
+function acceptDefinition(definition) {
+  for (const key of ['description','goal','direction',...optionalProblemFields])
+    if (Object.hasOwn(definition,key) && !$('#'+key).readOnly) {
+      if ($('#'+key).value!==definition[key]) $('#'+key).dataset.edited='1'
+      $('#'+key).value=definition[key]
+    }
+  if (optionalProblemFields.some(key=>definition[key])) $('#constraint-options').open=true
+  state.selected=new Set(definition.targets)
   showTargets()
   state.last=null
   invalidateTests()

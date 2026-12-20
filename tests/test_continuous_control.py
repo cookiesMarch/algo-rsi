@@ -237,6 +237,18 @@ if i==-1:""",
     assert events[1]["dispatchedAfter"] == 0
     assert events[1]["verdict"] == "promoted" and events[1]["commitOrder"] == 1
     assert events[0]["commitOrder"] > 1
+    # P03 was prefetched before P02 published. Its *actual* stdin now
+    # contains the scoped winning change, while its parent stays P00.
+    third = events[2]
+    assert third["selectionEvidence"]["sampledAfter"] == 0
+    assert third["parent"] == "P00"
+    payload = json.loads((tmp_path / "P03.stdin").read_text().splitlines()[-1])
+    patch = payload["researchContext"]["developmentPatch"]
+    assert patch["afterSampling"] and patch["id"] == "P02"
+    assert "return payload + bonus() + 2" in json.dumps(patch)
+    assert third["dispatchReference"]["mechanismSha256"] == [
+        group["sha256"] for group in patch["mechanisms"]
+    ]
     assert events[4]["selectionEvidence"]["sampledAfter"] == 1
     assert events[4]["island"] == events[1]["island"]
     assert "P02" in {events[4]["parent"], *events[4]["referenceIds"]}
@@ -478,3 +490,77 @@ def test_receipt_validation_crossing_cutoff_replays(app, tmp_path, monkeypatch):
     (event,) = r["events"]
     assert event["elapsed"] < 10 <= r["elapsed"] and event["verdict"] == "promoted"
     assert r["stopReason"] == "time" and search.verify(folder) == {"verified": True}
+
+
+def _hold_second_until_publication(grant, function, arguments):
+    import time
+
+    if grant.parent.name == "P02":
+        deadline = time.monotonic() + 8
+        while not (grant.parent.parent / "published").exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError("missing publication")
+            time.sleep(0.01)
+    return continuous_control._execute(grant, function, arguments)
+
+
+def test_target_fences_granted_but_not_sent_sibling(
+    app,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    import time
+
+    monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "2")
+    fake = tmp_path / "fake"
+    fake.write_text(
+        fake.read_text().replace(
+            "if i==1:",
+            """
+import time
+for _ in range(400):
+    if pathlib.Path(__file__).with_name('granted').exists(): break
+    time.sleep(.01)
+if i==-1:""",
+        )
+    )
+    monkeypatch.setattr(continuous_control, "_execute", _hold_second_until_publication)
+    original = search.Trial.publish_grant
+    save = history.store
+    grants = []
+
+    def publish(trial, i, slots, path, *args):
+        original(trial, i, slots, path, *args)
+        if i == 2:
+            grants.append(path)
+            (tmp_path / "granted").touch()
+
+    seals = []
+
+    def observe(folder, record):
+        save(folder, record)
+        if grants and not seals and record.get("best") == "P01":
+            root = grants[0].parent
+            seals.append((root / "closed").exists())
+            (root / "published").touch()
+            time.sleep(0.25)
+
+    monkeypatch.setattr(search.Trial, "publish_grant", publish)
+    monkeypatch.setattr(history, "store", observe)
+    strategy = PRESETS["quick"] | {
+        "qualitySearch": True,
+        "searchMode": "adaptive",
+        "target": 4,
+    }
+    run = app.write(
+        "/api/projects/start", inspect_and_plan(app, limit=4, strategy=strategy)
+    )
+    app.projects.worker.join(timeout=20)
+    folder = app.projects.folder(run["id"])
+    record = history.load(folder)
+    assert seals == [True]
+    assert record["stopReason"] == "target"
+    assert [row["id"] for row in record["events"]] == ["P01"]
+    assert len((tmp_path / "models").read_text().splitlines()) == 1
+    assert not (tmp_path / "P02.stdin").exists()
+    assert search.verify(folder) == {"verified": True}

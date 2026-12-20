@@ -41,10 +41,21 @@ def file_adapter(inputs):
     }
 
 
+def definition_text(config):
+    """Read structured fields and historical descriptions without mutating them."""
+    problem, _, soft = config["description"].partition(PREFERENCE)
+    problem, marker, hard = problem.partition(RULES)
+    if not marker:
+        problem, _, hard = problem.partition("\n约束：")
+    return {
+        "description": problem,
+        "constraints": config.get("constraints", hard),
+        "soft": config.get("soft", soft),
+    }
+
+
 def contract(files, config, strategy, limit, upload):
     """Pure view over a frozen plan. Does not change old record digests."""
-    problem, _, soft = config["description"].partition(PREFERENCE)
-    problem, _, hard = problem.partition(RULES)
     judge = config["evaluator"].partition(":")[0]
     checker = (
         judge
@@ -58,9 +69,7 @@ def contract(files, config, strategy, limit, upload):
     return {
         **config,
         "kind": "files" if upload else "project",
-        "description": problem,
-        "constraints": hard,
-        "soft": soft,
+        **definition_text(config),
         "checker": checker,
         "strategy": strategy,
         "limit": limit,
@@ -176,6 +185,7 @@ class Draft:
         if strategy is not None:
             validate(strategy, allow_followup=not upload)
         scope.solve_limit(config)
+        scope.validate_definition_text(config)
         if upload:
             check("solverSeconds" not in config, "双文件按整批执行，不支持单次求解时限")
         entry, evaluator = config["entry"], config["evaluator"]
@@ -231,7 +241,10 @@ class Draft:
             sample=sample,
             strategy=strategy,
             limit=limit,
-            soft=view["soft"] or info["soft"],
+            **{
+                key: view[key] if key in config or view[key] else info[key]
+                for key in ("constraints", "soft")
+            },
         )
         return cls(files, config, upload, strategy, limit, info, rows)
 
@@ -269,21 +282,23 @@ class Draft:
                 action == "reuse" and self.info["feasibility"]["state"] == "missing",
                 "已有检查时请保留原有规则",
             )
-        original = contract(
-            self.files, self.config, self.strategy, self.limit, self.upload
-        )
+        original = definition_text(self.config)
         for field, marker, new in (
             ("constraints", RULES, d["constraints"]),
             ("soft", PREFERENCE, body["soft"]),
         ):
-            # Keep inferred notes on the review screen. Only persist explicit edits.
-            if new and (
-                new != self.info.get(field)
-                or original[field]
-                or (action == "generate" and not self.info["evaluator"])
-            ):
-                cfg["description"] += marker + new
-        check(len(cfg["description"]) <= 1000, "问题、硬约束和软约束合计最多 1000 字")
+            explicit = field in self.config or bool(original[field])
+            changed = new != self.info.get(field)
+            confirmed_rule = action == "generate" and not self.info["evaluator"]
+            if self.upload:
+                if new and (explicit or changed or confirmed_rule):
+                    cfg["description"] += marker + new
+            elif explicit or (new and (changed or confirmed_rule)):
+                cfg[field] = new
+        if self.upload:
+            check(
+                len(cfg["description"]) <= 1000, "问题、硬约束和软约束合计最多 1000 字"
+            )
         cfg["title"] = cfg["title"] or "自定义实验"
         files = self.files.copy()
         name, _, func = cfg["evaluator"].partition(":")
