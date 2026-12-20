@@ -72,7 +72,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   if (record.config && known?.kind==='declared' && status==='passed' &&
       checked && artifact.passed && evaluation.valid===true && !evaluation.searchGuard) {
     const names=Array.isArray(artifact.checks)?artifact.checks.filter(v=>typeof v==='string'):[]
-    const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')+(baseline?'以上为评测器报告，未单独复核。':'')
+    const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')
     return {passed:true,badge:'',detail:checkDetails({note},'reported',!baseline)}
   }
   if (!baseline) {

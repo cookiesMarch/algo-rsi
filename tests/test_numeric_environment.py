@@ -564,3 +564,41 @@ def test_solver_slots_require_registration_and_do_not_rewrite_old_plans(monkeypa
     replay = search.prepare(files, trusted, strategy, 2, replay_record=legacy)
     assert "solveSlots" not in replay
     assert replay["candidateWorkers"] == 2 and replay["token"] == digest(legacy)
+
+
+@mac
+def test_numeric_scope_can_narrow_without_changing_execution(tmp_path):
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    files = scope.directory(PROJECT.parents[1] / "quickstart/circle-packing")
+    meta = app.write("/api/projects/inspect", {"files": files})
+    module, function = "solver.py#module", "solver.py#function:solve"
+    assert set(meta["allowedTargets"]) == {module, function}
+    assert meta["config"]["targets"] == [module]
+
+    def plan(targets):
+        return app.write(
+            "/api/projects/plan",
+            {
+                "snapshot": meta["snapshot"],
+                "trusted": True,
+                "approvedDependencies": ["numpy==2.5.5"],
+                "config": meta["config"] | {"targets": targets},
+                "strategy": PRESETS["quick"] | {"seconds": 600},
+                "limit": 2,
+            },
+        )
+
+    for invalid in ([], ["judge.py#module"], [module, function]):
+        with pytest.raises(Problem):
+            plan(invalid)
+    result = plan([function])
+    assert result["config"]["targets"] == [function]
+    assert result["config"]["environment"]["solverSeconds"] == 200
+    assert result["baseline"]["metrics"]["radiusSum"] == pytest.approx(1.5766655250450543)
+    assert set(scope.preview(files, result["config"])) == {function}
+    manifest = json.loads(files["rsi.json"]) | {"targets": [function]}
+    files["rsi.json"] = json.dumps(manifest)
+    meta = app.write("/api/projects/inspect", {"files": files})
+    assert meta["allowedTargets"] == [function]
+    with pytest.raises(Problem, match="原授权范围"):
+        plan([module])

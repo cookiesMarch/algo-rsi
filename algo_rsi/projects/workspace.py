@@ -526,13 +526,13 @@ class Projects:
                     meta = intake.inspect(files) | {"config": meta["config"]}
             draft.snapshot = (meta["snapshot"], files)
             native = gh_study.registered(files, meta["config"])
+            fixed_batch = bool(native or timed.matches(files, meta["config"]))
+            numeric_seconds = None if fixed_batch else environment.fixed_seconds(files)
             result = {
                 "guardDefinitions": intake.guard_definitions(
                     files, meta["config"], native
                 ),
-                "fixedSeconds": 5
-                if native or timed.matches(files, meta["config"])
-                else environment.fixed_seconds(files),
+                "fixedSeconds": 5 if fixed_batch else numeric_seconds,
             }
             stored = (
                 local_bks.view(self.app.data, body["reuse"]) if "reuse" in body else {}
@@ -563,14 +563,17 @@ class Projects:
                 result["designerLocal"] = True
                 if message := frozen.block_reason(files, meta["config"]):
                     result["localOnly"] = message
+            # Fixed execution does not prevent narrowing an editable solver.
+            if gh_study.full(native) or (
+                numeric_seconds
+                and not meta.get("bound")
+                and meta["config"].get("targets")
+            ):
+                result["allowedTargets"] = scope.target_options(files, meta["config"])
             if native:
                 settings = json.loads(files["strategy.json"])
                 max_calls = gh_study.call_cap(files, meta["config"], native)
                 iterations = gh_study.iteration_cap(native)
-                if gh_study.full(native):
-                    result["allowedTargets"] = scope.target_options(
-                        files, meta["config"]
-                    )
                 if preset:
                     strategy = preset.get("strategy", {})
                     check(
@@ -612,11 +615,7 @@ class Projects:
                     "localBks": result["localBks"],
                     "fixedRules": result["fixedRules"],
                     "narrowed": "allowedTargets" in result,
-                    "registered": bool(
-                        native
-                        or timed.matches(files, meta["config"])
-                        or environment.fixed_seconds(files)
-                    ),
+                    "registered": bool(fixed_batch or numeric_seconds),
                 }
             )
             return meta | result
@@ -682,7 +681,11 @@ class Projects:
             if draft.reused:
                 body = frozen.validate(draft.reused, files, body)
             native = gh_study.registered(files, config)
-            if draft.imported and draft.imported["narrowed"]:
+            if (
+                draft.imported
+                and draft.imported["narrowed"]
+                and not environment.fixed_seconds(files)
+            ):
                 check(gh_study.full(native), "GH1000 登记项目与原始执行规则不符")
             env = intake.dependency_info(files, config)
             check(not env["error"], env["error"])

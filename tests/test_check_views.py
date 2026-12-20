@@ -140,6 +140,7 @@ def test_declared_checks_have_one_summary_and_keep_the_evidence_boundary():
         const html=baselineReport(record,true)
         assert.match(html,/预检通过/)
         assert.match(html,/评测器检查通过/)
+        assert.doesNotMatch(html,/以上为评测器报告|未单独复核/)
         assert.match(html,/边界 &lt;edge&gt;、不重叠/)
         assert.doesNotMatch(html,/可行性未验证|可行解|已独立复核|<edge>|基线已运行|检查覆盖待确认/)
         assert.doesNotMatch(candidate(artifact,record),/可行性未验证|可行解|已独立复核/)
