@@ -1,0 +1,372 @@
+"""Real offline numeric wheels, task registration and admission limits."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from algo_rsi.custom.strategy import PRESETS
+from algo_rsi.projects import environment, intake, runner, scope, search, task, worker
+from algo_rsi.server import Problem, Workspace
+
+PROJECT = Path(__file__).resolve().parents[1] / "examples/projects/circle"
+APPROVED = ["numpy==2.5.5", "scipy==1.18.1"]
+
+mac = pytest.mark.skipif(
+    sys.platform != "darwin" or os.uname().machine != "arm64",
+    reason="approved numeric wheels require macOS arm64",
+)
+
+
+def test_time_registration_is_not_selected_by_title_dependency_or_flag():
+    files = scope.directory(PROJECT)
+    assert environment.fixed_seconds(files) == 200
+    old = {k: v for k, v in files.items() if k not in {"pyproject.toml", "uv.lock"}}
+    assert environment.fixed_seconds(old) is None
+    assert scope.solve_limit(intake.inspect(old)["config"]) == 3
+    for path in ("solver.py", "optim.py", "judge.py", "dev.json"):
+        assert environment.fixed_seconds(files | {path: files[path] + "\n"}) is None
+    with pytest.raises(ValueError, match="1–3"):
+        scope.solve_limit({"solverSeconds": 200})
+    assert environment.describe(
+        {"pyproject.toml": '[project]\ndependencies = ["scipy==1.18.0"]'}
+    )["error"]
+
+
+@mac
+def test_import_consent_baseline_and_remaining_time(tmp_path):
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    files = scope.directory(PROJECT)
+    meta = app.write("/api/projects/inspect", {"files": files})
+    assert meta["fixedSeconds"] == 200
+    body = {
+        "snapshot": meta["snapshot"],
+        "trusted": True,
+        "config": meta["config"],
+        "strategy": PRESETS["quick"] | {"seconds": 600},
+        "limit": 2,
+    }
+    with pytest.raises(Problem, match="确认项目依赖"):
+        app.write("/api/projects/plan", body)
+    with pytest.raises(Problem):
+        app.write(
+            "/api/projects/plan",
+            body
+            | {
+                "approvedDependencies": APPROVED,
+                "config": meta["config"] | {"environment": {"solverSeconds": 200}},
+            },
+        )
+    plan = app.write("/api/projects/plan", body | {"approvedDependencies": APPROVED})
+    cfg = plan["config"]
+    env = cfg["environment"]
+    assert env["solverSeconds"] == 200 and env["threads"] == 1
+    assert plan["baseline"]["metrics"]["radiusSum"] == pytest.approx(1.5766655250450543)
+    for metric in ("bks", "signedGapPct"):
+        with pytest.raises(ValueError, match="本地参考指标"):
+            task.score(files, cfg | {"searchGuards": {metric: "min"}})
+    prompt = worker.prompt(cfg, scope.preview(files, cfg), {})
+    assert "scipy==1.18.1" in prompt and "200 wall seconds" in prompt
+    trial = search.Trial(tmp_path, files, body | plan, None)
+    assert trial.reason(0, 280) is None
+    assert trial.reason(0, 291) == "insufficient_time"
+    for changed in (
+        {"entry": "optim.py:dot"},
+        {"solverSeconds": 1},
+        {"targets": ["optim.py#module"]},
+    ):
+        with pytest.raises(ValueError, match="登记任务"):
+            task.score(files, cfg | changed)
+
+
+@mac
+def test_sandbox_native_wheels_and_minimize_run_without_extra_privileges(tmp_path):
+    files = scope.directory(PROJECT)
+    signature = environment.prepare(files)
+    cfg = intake.inspect(files)["config"] | {"environment": signature}
+    staged = {k: v for k, v in files.items() if k.endswith(".py") or k == "dev.json"}
+    with environment.activate(files, signature) as site:
+        source = """
+import os, resource, subprocess
+from pathlib import Path
+import numpy as np
+from scipy.optimize import minimize
+assert all(os.environ[k]=="1" for k in ("OMP_NUM_THREADS","OPENBLAS_NUM_THREADS","VECLIB_MAXIMUM_THREADS"))
+assert resource.getrlimit(resource.RLIMIT_CPU) == (200,200)
+assert not os.uname().nodename
+assert not __import__("importlib.util").util.find_spec("openevolve")
+for operation in (
+    lambda: Path(np.__file__).open("a"),
+    lambda: Path("../judge/judge.py").read_text(),
+    lambda: Path("/etc/hosts").read_text(),
+    lambda: subprocess.run(["/usr/bin/true"]),
+    lambda: __import__("socket").socket().bind(("127.0.0.1",0)),
+):
+    try:
+        operation()
+    except OSError:
+        continue
+    raise AssertionError
+x = minimize(lambda x: np.dot(x,x), [4.,-3.]).x
+assert np.linalg.norm(x) < 1e-5
+""" + staged["solver.py"]
+        # Use the same staging and worker interface as a live evaluation.
+        # No provider, search, or recorded experiment is involved.
+        changes = {"solver.py#module": source}
+        grant = {
+            "id": "P01",
+            "dependencySite": str(site),
+            "config": cfg,
+            "parentSources": {},
+        }
+        (tmp_path / "grant.json").write_text(json.dumps(grant))
+        (tmp_path / "development.json").write_text(json.dumps(staged))
+        (tmp_path / "program").write_text(worker.pack(changes))
+        turn = tmp_path / "P01"
+        turn.mkdir()
+        (turn / "receipt.json").write_text(
+            json.dumps({"response": {"changes": changes}})
+        )
+        worker.evaluate(str(tmp_path / "program"), directory=str(tmp_path))
+        result = json.loads((turn / "evaluation.json").read_text())
+        assert result["valid"] and result["metrics"]["radiusSum"] == pytest.approx(
+            1.5766655250450543
+        )
+        with pytest.raises(ValueError, match="单线程"):
+            task.score(
+                staged,
+                cfg,
+                staged
+                | {
+                    "solver.py": """
+import threading, time
+def solve(payload):
+    t = threading.Thread(target=time.sleep, args=(0.2,))
+    t.start()
+    t.join()
+    return []
+"""
+                },
+                site=site,
+            )
+        with pytest.raises(ValueError, match="不匹配"):
+            task.score(staged, cfg, staged | {"optim.py": "pass"}, site=site)
+        with pytest.raises(ValueError, match="不匹配"):
+            runner.evaluate(
+                staged | {"judge.py": "pass"},
+                cfg["entry"],
+                cfg["evaluator"],
+                "dev.json",
+                "max",
+                solver_seconds=200,
+                dependency_site=site,
+            )
+
+
+@mac
+def test_ordinary_numeric_project_does_not_inherit_long_task():
+    files = {
+        "pyproject.toml": (PROJECT / "pyproject.toml").read_text(),
+        "solver.py": """
+def solve(data):
+    import resource
+    import numpy as np
+    assert resource.getrlimit(resource.RLIMIT_CPU) == (2,2)
+    return np.dot(data,data).item()
+""",
+        "judge.py": """
+def evaluate(run,data):
+    return dict(valid=True, score=run(data), direction="min", metrics={}, feedback="")
+""",
+        "dev.json": "[2,3]",
+    }
+    signature = environment.prepare(files)
+    cfg = intake.inspect(files)["config"] | {"environment": signature}
+    assert "solverSeconds" not in signature
+    assert task.score(files, cfg)["score"] == 13
+    with pytest.raises(ValueError, match="登记任务"):
+        task.score(files, cfg | {"environment": signature | {"solverSeconds": 200}})
+
+
+@mac
+def test_long_solver_and_judge_have_distinct_deadlines(monkeypatch):
+    files = scope.directory(PROJECT)
+    cfg = intake.inspect(files)["config"] | {"environment": environment.prepare(files)}
+    times = {}
+
+    def clock(directory, target, value, deadline, **kwargs):
+        times[directory.name] = deadline - runner.time.monotonic()
+        if kwargs.get("kind"):
+            assert kwargs["run"]({}) == 1
+            return {
+                "valid": True,
+                "score": 1,
+                "direction": "max",
+                "metrics": {},
+                "feedback": "",
+            }
+        assert kwargs["cpu_seconds"] == 200
+        return 1
+
+    monkeypatch.setattr(runner, "_execute", clock)
+    task.score(files, cfg)
+    assert times["solver"] == pytest.approx(200, abs=0.1)
+    assert times["judge"] == pytest.approx(215, abs=0.1)
+
+
+@mac
+def test_numeric_proposal_wire_keeps_reference_metrics_and_layouts_local(
+    tmp_path, monkeypatch
+):
+    """Exercise OpenEvolve and the actual CLI transport using a local reply fixture."""
+    from algo_rsi.agent import CodexAgent
+    from algo_rsi.projects import history, workspace
+
+    files = scope.directory(PROJECT)
+    (tmp_path / "source").write_text(files["solver.py"])
+    cli = tmp_path / "reply"
+    cli.write_text(
+        f"#!{sys.executable} -S\n"
+        + r"""
+import json,pathlib,sys
+root=pathlib.Path(__file__).parent
+text=sys.stdin.read()
+label=json.loads(text.splitlines()[-1])["id"]
+(root/label).write_text(text)
+source=(root/"source").read_text().replace("Random(42)",f"Random({int(label[1:])})")
+response={"hypothesis":"离线协议测试","changes":{"solver.py#module":source}}
+for e in [{"type":"thread.started","thread_id":"local"},
+          {"type":"turn.started","model":sys.argv[sys.argv.index("--model")+1]},
+          {"type":"item.completed","item":{"type":"agent_message","text":json.dumps(response)}},
+          {"type":"turn.completed","usage":{"output_tokens":5}}]:
+    print(json.dumps(e))
+"""
+    )
+    cli.chmod(0o700)
+    monkeypatch.setattr(
+        workspace, "codex", lambda name: CodexAgent(model=name, executable=str(cli))
+    )
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    meta = app.write("/api/projects/inspect", {"files": files})
+    plan = app.write(
+        "/api/projects/plan",
+        {
+            "snapshot": meta["snapshot"],
+            "trusted": True,
+            "config": meta["config"],
+            "strategy": PRESETS["quick"]
+            | {
+                "qualitySearch": True,
+                "searchMode": "adaptive",
+                "iterations": 3,
+                "target": 2.635983084919,
+            },
+            "limit": 3,
+            "approvedDependencies": APPROVED,
+        },
+    )
+    run = app.write(
+        "/api/projects/start",
+        {"ticket": plan["ticket"], "confirm": plan["token"], "consent": True},
+    )
+    app.projects.worker.join(timeout=30)
+    path = app.projects.folder(run["id"])
+    record = history.load(path)
+    assert record["status"] == "completed" and len(record["events"]) == 3
+    assert plan["promptPreview"] == (tmp_path / "P01").read_text()
+    results = {"P00": record["baseline"]}
+    seen_refs = set()
+    for event in record["events"]:
+        label = event["id"]
+        assert event["selectionEvidence"]["auxiliaryMetricCount"] == 0
+        text = (tmp_path / label).read_text()
+        assert history.select(path, record, label)["receipt"]["prompt"] == text
+        for marker in (
+            "2.63598",
+            "packomania",
+            "bks",
+            "gap",
+            "差距",
+            "judge.py",
+            "def evaluate",
+            "rsi-checks",
+            "0.0625",
+            "geometry.relax",
+            "alphaevolve",
+        ):
+            assert marker not in text.lower()
+        request = json.loads(text.splitlines()[-1])
+        assert request["direction"] == "max" and "最大化" in request["goal"]
+        assert (
+            request["parentScore"] == results[event["parent"]]["metrics"]["radiusSum"]
+        )
+        for ref in request["qualitySearch"]["references"]:
+            seen_refs.add(ref["id"])
+            assert ref["score"] == results[ref["id"]]["metrics"]["radiusSum"]
+        for old in results.values():
+            assert str(old["metrics"]["signedGapPct"]) not in text
+            assert str(old["artifacts"]["circles"][0][0]) not in text
+        results[label] = event["evaluation"]
+    assert seen_refs
+    assert app.write("/api/projects/verify", run) == {"verified": True}
+
+
+def test_registered_reference_prefers_distinct_exact_outputs_over_equal_score():
+    from algo_rsi.custom.islands import Search
+
+    files = scope.directory(PROJECT)
+    config = intake.inspect(files)["config"]
+    assert environment.sampling_profile(files, config) is None
+    profile = environment.sampling_profile(
+        files,
+        config
+        | {
+            "environment": {
+                "protocol": "uv-numeric-v1",
+                "dependencies": APPROVED,
+                "threads": 1,
+                "solverSeconds": 200,
+            }
+        },
+    )
+    db = Search(
+        PRESETS["quick"] | {"qualitySearch": True, "searchMode": "adaptive"},
+        "def solve(data): return 0",
+        1,
+        "max",
+    )
+    sampler = db.adaptive
+    sampler.result_key = profile.result_key
+    sampler.local_metrics = profile.local_metrics
+
+    def result(rows):
+        return {
+            "valid": True,
+            "score": 1,
+            "metrics": {"bks": 4, "signedGapPct": 75, "work": 5},
+            "artifacts": {"circles": rows},
+        }
+
+    baseline = result([[1], [2]])
+    events = []
+    for i, rows in enumerate(
+        ([[2], [1]], [[3], [4]], [[4], [3]], [[5], [6]], [[7], [8]]), 1
+    ):
+        db.observe_history(baseline, events, i)
+        db.select(i)
+        db.apply(i, f"def solve(data): return {i}", result(rows))
+        events.append({"id": f"P{i:02d}", "evaluation": result(rows)})
+    db.observe_history(baseline, events, 6)
+    assert sampler.metric_keys == ("work",)
+    assert sampler.metrics["P01"] == {"work": 5}
+    parent = db.programs["P00"]
+    refs = [("global", db.programs[f"P{i:02d}"]) for i in range(1, 5)]
+    # P01 duplicates the parent; P03 duplicates P02. P05 is still in the
+    # population. One slot remains for a different mechanism with the same output.
+    selected = sampler._distinct_references(db, parent, refs)[:4]
+    assert [p.id for _, p in selected] == ["P02", "P04", "P05", "P01"]
+    assert profile.result_key(result([[1], [2.000000000000001]])) != profile.result_key(
+        baseline
+    )

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "title": "GH1000 · ALNS V2 完整算法进化",
+  "description": "1000 位客户，ALNS V2，seed=42，每例 5 秒，含初始化和预处理。客户恰好服务一次，允许等待，检查容量、服务开始时间窗和回仓时限，逐段 DIMACS 截断。逐例车次不超过冻结基线。允许修改算法主循环、算子与策略。禁止按实例硬编码、使用参考路线或其他求解器的求解结果。",
+  "goal": "最小化六例配送总距离（DIMACS），任一实例不得比本组同种子原版增加车次。六例相对距离改善率的均值仅供参考。独立测试集冻结后沿用同一计分和车次限制。",
+  "direction": "min",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": [
+    "algorithm.py#module",
+    "operators.py#module",
+    "policy.py#module"
+  ],
+  "guards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  },
+  "searchGuards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  }
+}

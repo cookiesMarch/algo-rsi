@@ -1,0 +1,23 @@
+#guards > .guard-row {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: end;
+}
+
+.guard-row label {
+  min-width: 0;
+  font-size: 13px;
+}
+
+#guard-settings > small {
+  display: block;
+}
+
+@media (max-width: 480px) {
+  #guards > .guard-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .guard-row label:first-child {
+    grid-column: 1 / -1;
+  }
+}

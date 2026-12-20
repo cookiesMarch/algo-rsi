@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Algo RSI · 新建实验</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/custom.css">
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/assistant.css">
+  <link rel="stylesheet" href="/exploration.css">
+  <link rel="stylesheet" href="/gallery.css">
+  <script type="module" src="/custom.js"></script>
+</head>
+<body>
+  <header id="bar"></header>
+  <div id="error" role="alert" hidden></div>
+  <div id="page" hidden>
+    <div id="catalog" hidden></div>
+    <form id="create">
+      <div class="page-title">
+        <h1>新建实验</h1>
+        <button id="open-assistant" type="button" class="secondary">AI 实验设计师</button>
+      </div>
+      <div class="sheet">
+        <fieldset disabled>
+          <div class="settings">
+            <label for="description">问题描述与约束</label>
+            <textarea id="description" rows="5" required maxlength="1000" placeholder="描述输入、期望输出和必须满足的条件"></textarea>
+            <label for="goal">优化目标</label>
+            <textarea id="goal" rows="3" required maxlength="1000" placeholder="例如，最小化所有作业的加权完工时间"></textarea>
+            <div class="budgets">
+              <label>评分方向<select id="direction">
+                <option value="min">越低越好</option><option value="max">越高越好</option>
+              </select></label>
+            </div>
+          </div>
+          <div id="files"></div>
+          <small id="waived-check" hidden>已确认无需检查，可在 AI 实验设计师中修改。</small>
+          <div id="strategy"></div>
+        </fieldset>
+        <div id="launch">
+          <button type="button" class="help" data-act="guide">输入格式</button>
+          <small>基线评测仅在本机运行</small>
+          <button type="submit" data-act="plan" class="primary">预检并评测基线</button>
+        </div>
+      </div>
+    </form>
+  </div>
+  <div id="studio" hidden>
+    <aside><section id="run" hidden></section></aside>
+    <main>
+      <nav aria-label="实验内容"></nav>
+      <article></article>
+    </main>
+  </div>
+  <dialog id="inspect" aria-labelledby="inspectTitle">
+    <div class="line"><h2 id="inspectTitle"></h2><button data-act="close" aria-label="关闭">关闭</button></div>
+    <div id="inspectBody"></div>
+  </dialog>
+  <dialog id="authorization" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">确认启动进化</h2>
+    <div id="summary"></div>
+    <label id="large" hidden>本次调用超过 4 次。输入调用上限再次确认
+      <input type="number" id="confirm-limit" inputmode="numeric" min="5">
+    </label>
+    <label class="consent"><input type="checkbox" id="consent">
+      <span>我授权本次调用 Codex，发送问题、目标、算法代码和精简评分反馈。</span>
+    </label>
+    <p class="note">原始数据、评测函数和独立测试集留在本机。请勿发送敏感信息。</p>
+    <div class="actions"><button data-act="cancel" class="secondary">取消</button>
+      <button data-act="start" class="primary" disabled>确认并启动</button></div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

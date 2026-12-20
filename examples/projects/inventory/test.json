@@ -1,0 +1,6 @@
+{
+  "history": [7, 6, 7, 9, 8, 7, 6, 6],
+  "initial": 12, "capacity": 24,
+  "demand": [7, 9, 6, 8, 6, 10, 9, 5, 8, 7, 11, 8],
+  "holding_cost": 1, "lost_cost": 9, "order_cost": 7
+}

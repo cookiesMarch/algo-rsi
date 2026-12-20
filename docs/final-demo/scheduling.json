@@ -1,0 +1,17 @@
+[
+  {
+    "name": "A",
+    "jobs": [
+      {"id": 1, "duration": 2, "weight": 1, "due": 6},
+      {"id": 2, "duration": 3, "weight": 3, "due": 7}
+    ]
+  },
+  {
+    "name": "B",
+    "jobs": [
+      {"id": 1, "duration": 3, "weight": 1, "due": 8},
+      {"id": 2, "duration": 3, "weight": 3, "due": 12},
+      {"id": 3, "duration": 7, "weight": 1, "due": 20}
+    ]
+  }
+]

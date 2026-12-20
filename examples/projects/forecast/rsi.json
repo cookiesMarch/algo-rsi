@@ -1,0 +1,12 @@
+{
+  "title": "SKU 需求预测",
+  "description": "用每个 SKU 的历史销量拟合趋势。在两个连续的时间切分点分别重新训练，预测随后两期，不得看到未来销量。",
+  "goal": "最小化两轮预测的加权绝对百分比误差 WAPE，同时不增加单点最大绝对误差。",
+  "direction": "min",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": ["solver.py#block:training_window", "solver.py#block:projection"],
+  "guards": {"peak_error": "min"}
+}

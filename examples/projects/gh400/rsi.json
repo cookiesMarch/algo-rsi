@@ -1,0 +1,12 @@
+{
+  "title": "PyVRP · GH400 R1_4_1",
+  "description": "PyVRP 0.14.0 迭代局部搜索，单线程，seed=42。400 个客户，容量 200，窄时间窗，服务时间 10。5 秒含算法初始化和策略计算。独立校验容量、时间窗、覆盖和回仓。求解入口 def solve(features) 的 features 含 clients、capacity、mean_window、service。两个代码块分别定义 params 和 operators，外层负责返回。请同时改进参数与算法逻辑，例如根据实例特征设计邻域、搜索算子组合及顺序。保留原键和类型。可选算子 Relocate1/2/3、Swap11/21/22/31/32/33、SwapTails，使用完整名称，不能重复。不要提供路线、改动计时、读写文件或使用第三方库。",
+  "goal": "5 秒内最小化可行总距离，目标不超过 10366.7。请返回两个有效的 Python 块，保持四格缩进。",
+  "direction": "min",
+  "entry": "policy.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "instance.json",
+  "test": "",
+  "targets": ["policy.py#block:parameters","policy.py#block:search"],
+  "guards": {}
+}

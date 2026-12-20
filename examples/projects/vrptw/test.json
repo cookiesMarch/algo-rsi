@@ -1,0 +1,11 @@
+{
+  "capacity": 7, "return_by": 58, "service": 2,
+  "customers": [
+    {"x": -2, "y": 4, "demand": 3, "ready": 9, "due": 19},
+    {"x": 4, "y": -3, "demand": 1, "ready": 7, "due": 24},
+    {"x": 1, "y": 8, "demand": 2, "ready": 12, "due": 29},
+    {"x": 1, "y": -5, "demand": 3, "ready": 4, "due": 32},
+    {"x": 0, "y": 6, "demand": 2, "ready": 8, "due": 35},
+    {"x": 5, "y": -6, "demand": 3, "ready": 7, "due": 38}
+  ]
+}

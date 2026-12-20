@@ -1,0 +1,50 @@
+{
+  "pyvrp": "0.14.0",
+  "seed": 42,
+  "solverSeconds": 5,
+  "round_func": "dimacs",
+  "operators": [
+    "Relocate1",
+    "Relocate2",
+    "Swap11",
+    "Swap21",
+    "Swap22",
+    "SwapTails",
+    "RelocateAlternative",
+    "RelocatePickup",
+    "RelocateDelivery",
+    "RelocateWithDepot",
+    "RemoveAdjacentDepot",
+    "RemoveOptionalClient",
+    "InsertOptionalClient",
+    "ReplaceOptionalClient",
+    "RemoveOptionalShipment",
+    "InsertOptionalShipment",
+    "ReplaceOptionalShipment",
+    "ReplaceGroup",
+    "RelocateShipment"
+  ],
+  "ils": {
+    "exhaustive_on_best": true,
+    "history_length": 300,
+    "num_iters_no_improvement": 150000
+  },
+  "neighbourhood": {
+    "num_neighbours": 50,
+    "symmetric_proximity": true,
+    "weight_wait_time": 0.2
+  },
+  "perturbation": {
+    "max_perturbations": 25,
+    "min_perturbations": 1
+  },
+  "penalty": {
+    "feas_tolerance": 0.05,
+    "max_penalty": 100000.0,
+    "min_penalty": 0.1,
+    "penalty_decrease": 0.9,
+    "penalty_increase": 1.5,
+    "solutions_between_updates": 500,
+    "target_feasible": 0.65
+  }
+}

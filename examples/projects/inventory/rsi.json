@@ -1,0 +1,12 @@
+{
+  "title": "库存补货仿真",
+  "description": "根据历史需求制定补货点和补货上限。期末库存不高于补货点时下单，下一期开始时到货。缺货损失当期计入，未满足需求不结转。",
+  "goal": "最小化连续多期的持有、缺货与固定下单成本之和，缺货总件数不得增加。",
+  "direction": "min",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": ["solver.py#block:reorder_point", "solver.py#block:order_target"],
+  "guards": {"lost": "min"}
+}

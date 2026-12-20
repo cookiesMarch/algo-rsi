@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "title": "GH1000 · ALNS 5 秒实验 C",
+  "description": "1000 位客户，ALNS，seed=42，单核每例 5 秒，含初始化和预处理。仓库出发并按时返回，每个客户恰好一次，允许等待，检查容量、服务开始时间窗。距离按 DIMACS 逐段截断到十分位。逐例车次不得超过本实验同种子冻结的 ALNS 原版。允许调整构造、破坏、修复、局部搜索、接受与自适应选择。禁止使用实例标识、预设答案、参考路线，以及其他求解器的求解结果。",
+  "goal": "最大化相对本实验 ALNS 初始版本的六例平均距离改善率。逐例车次不得增加。",
+  "direction": "max",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": [
+    "policy.py#block:parameters",
+    "policy.py#block:construct",
+    "policy.py#block:destroy",
+    "policy.py#block:repair",
+    "policy.py#block:local_search",
+    "policy.py#block:acceptance",
+    "policy.py#block:selection"
+  ],
+  "guards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  },
+  "searchGuards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  }
+}

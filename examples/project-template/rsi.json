@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "title": "整数选点",
+  "description": "在闭区间内选择一个整数。越界、小数和布尔值无效。",
+  "goal": "最小化选点与目标之间的绝对距离。",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "direction": "min",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": ["solver.py#block:pick"],
+  "searchGuards": {},
+  "guards": {}
+}

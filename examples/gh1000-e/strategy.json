@@ -1,0 +1,21 @@
+{
+  "limit": 60,
+  "strategy": {
+    "iterations": 40,
+    "patience": 0,
+    "target": null,
+    "seconds": 900,
+    "islands": 5,
+    "population": 100,
+    "archive": 20,
+    "bins": 10,
+    "exploration": 35,
+    "exploitation": 55,
+    "weighted": 10,
+    "migrationInterval": 10,
+    "migrationRate": 10,
+    "seed": 42
+  },
+  "solverSeconds": 5,
+  "parallelInstances": 6
+}

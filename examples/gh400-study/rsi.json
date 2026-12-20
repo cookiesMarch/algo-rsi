@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "title": "GH400 · 贪心构造与改进",
+  "description": "同规模 VRPTW，400 位客户。输入 payload 为 coords、demand、windows、service、capacity、vehicles、seed、seconds。仓库编号 0，路线只返回 1..400 客户。每位恰好一次，遵守容量、服务开始时间窗、等待及回仓期限。每段距离用 isqrt(100*(dx*dx+dy*dy))，时间和距离均为十分位。每例限墙钟 3 秒、CPU 2 秒，含启动，建议算法 <1.5 秒。禁止预置路线、实例答案和文件访问。",
+  "goal": "最小化六例总距离。每例车次均不得超过该实例的原始贪心基线，搜索和独立复评都限制。单例、三例筛查允许距离比原版高 10% 和 5%，仅通过六例可入选。可进化构造、插入、局搜、破坏修复等求解逻辑。返回完整模块，保持 solve(payload) 签名。",
+  "direction": "min",
+  "entry": "greedy.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": [
+    "greedy.py#module"
+  ],
+  "solverSeconds": 3,
+  "guards": {
+    "vehicles": "min"
+  },
+  "searchGuards": {
+    "vehicles": "min"
+  }
+}

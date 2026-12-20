@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Algo RSI · 算法进化工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header id="bar"></header>
+  <div id="split">
+    <aside aria-label="Agent">
+      <div class="agentHead"></div>
+      <div id="thread"></div>
+      <div id="composer"></div>
+    </aside>
+    <div id="divider" role="separator" aria-label="调整 Agent 宽度" aria-orientation="vertical"
+      aria-valuenow="30" aria-valuemin="23" aria-valuemax="48" tabindex="0"></div>
+    <main>
+      <nav aria-label="实验视图"></nav>
+      <article>正在读取本地实验…</article>
+    </main>
+  </div>
+  <dialog aria-labelledby="confirm-title"></dialog>
+  <div role="status" id="notice" hidden></div>
+</body>
+</html>

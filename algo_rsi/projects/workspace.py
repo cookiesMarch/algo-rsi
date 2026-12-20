@@ -1,0 +1,665 @@
+"""Sessions for trusted local repositories. No browser-provided host paths."""
+
+import asyncio
+import json
+import logging
+import os
+import subprocess
+import sys
+from copy import deepcopy
+from pathlib import Path
+from stat import S_ISREG
+from threading import Lock, Thread
+from time import monotonic
+from uuid import uuid4
+
+from algo_rsi import definition, feasibility, holdout_reuse, insights, preflight
+from algo_rsi.agent import routing
+from algo_rsi.agent.provider import codex
+from algo_rsi.custom.strategy import BOUNDS, PRESETS
+from algo_rsi.experiment.records import now
+from algo_rsi.limits import MAX_SEARCH_CALLS
+
+from . import (
+    batch,
+    environment,
+    frozen,
+    generated,
+    gh_b,
+    gh_native,
+    gh_study,
+    history,
+    intake,
+    overview,
+    recheck,
+    scope,
+    search,
+    selftest_gate,
+    solution_review,
+    stability,
+    supplement,
+    timed,
+)
+from .scope import check
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "projects"
+
+
+def _client_full_eval(result):
+    # Keep the delivered routes and observable results. The private frontier
+    # is only read by offline verification and is not needed on every poll.
+    artifacts = (result or {}).get("artifacts", {})
+    if "instances" not in artifacts:
+        return result
+    rows = [
+        {key: value for key, value in row.items() if key != "evidence"}
+        for row in artifacts["instances"]
+    ]
+    return result | {"artifacts": artifacts | {"instances": rows}}
+
+
+def _visible_full_record(record):
+    record.pop("promptPreview", None)  # P01 receipt is available on demand.
+    record["baseline"] = _client_full_eval(record["baseline"])
+    for event in record["events"]:
+        if "evaluation" in event:
+            event["evaluation"] = _client_full_eval(event["evaluation"])
+    report = record.get("testReport")
+    if report:
+        for name in ("baseline", "candidate"):
+            report[name] = _client_full_eval(report[name])
+
+
+def _run_labels(path: Path) -> dict[str, str]:
+    limit = 64 * 1024
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(source.fileno())
+            if not S_ISREG(info.st_mode) or info.st_size > limit:
+                return {}
+            data = source.read(limit + 1)
+        labels = json.loads(data.decode("utf-8")) if len(data) <= limit else None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(labels, dict):
+        return {}
+    return {
+        key: value.strip()
+        for key, value in labels.items()
+        if history.ID.fullmatch(key)
+        and isinstance(value, str)
+        and value.isprintable()
+        and 0 < len(value.strip()) <= 120
+    }
+
+
+class Projects:
+    def __init__(self, app, problem, roots):
+        self.app, self.problem = app, problem
+        self.root = app.data / "projects"
+        self.overview = overview.Overview(app.data, problem)
+        self.selftests = selftest_gate.Gate(app.data)
+        self.reused = None
+        self.pending_selftest = None
+        self.run_labels = _run_labels(app.data / "run-labels.json")
+        self.active = self.worker = self.pending = self.snapshot = None
+        self.stopped = None
+        self.accepting = False
+        self.local = Lock()
+        self.roots = {}
+        self.sources = []
+        self.cache = {}
+        self.holdout_usage = holdout_reuse.Usage(
+            (self.root, history.BUNDLED),
+            "project",
+            lambda path: holdout_reuse.project_review(history.load(path.parent)),
+        )
+        for folder in sorted(EXAMPLES.iterdir()) if EXAMPLES.is_dir() else ():
+            if not folder.is_symlink() and (folder / "rsi.json").is_file():
+                cfg = json.loads((folder / "rsi.json").read_bytes())
+                self.register(
+                    folder.name, folder, cfg["title"], cfg["description"], True
+                )
+        study = scope.manifest({"rsi.json": (batch.ROOT / "rsi.json").read_text()})
+        self.register(
+            "gh-greedy", batch.ROOT, study["title"], study["description"], True
+        )
+        for i, root in enumerate(roots):
+            check(root.is_dir() and not root.is_symlink(), "请检查可信目录")
+            native = False
+            if (root / "policy.py").is_file() and (root / "rsi.json").is_file():
+                try:
+                    files = scope.directory(root)
+                    cfg = scope.manifest(files)
+                    native = gh_study.registered(files, cfg)
+                except (OSError, ValueError):
+                    pass
+            self.register(
+                f"local-{i + 1}",
+                root.resolve(),
+                cfg["title"] if native else root.name,
+                cfg["description"] if native else "已登记的本机目录",
+                False,
+            )
+
+    def register(self, key, folder, title, description, demo):
+        self.roots[key] = folder
+        self.sources.append(
+            {"id": key, "title": title, "description": description, "demo": demo}
+        )
+
+    def folder(self, key):
+        check(isinstance(key, str) and history.ID.fullmatch(key), "记录编号无效")
+        for root in (self.root, history.BUNDLED):
+            folder = root / key
+            if folder.is_dir() and not root.is_symlink() and not folder.is_symlink():
+                return folder
+        raise self.problem(404, "找不到项目记录")
+
+    def read_record(self, folder):
+        r = history.load(folder)
+        if r["status"] == "running" and self.active != r["id"]:
+            r.update(status="interrupted", reason="运行中断，已保留最近的版本")
+        if r["mode"] == "offline":
+            r["reason"] = r["reason"].replace("已用完模型调用预算", "已完成受控提案")
+        if r["status"] == "running" and self.active == r["id"] and self.stopped:
+            r.update(stopRequested=True)
+        return r
+
+    def summaries(self):
+        rows = []
+        seen = set()
+        for root in (self.root, history.BUNDLED):
+            if not root.is_dir() or root.is_symlink():
+                continue
+            for folder in root.iterdir():
+                if not history.ID.fullmatch(folder.name) or folder.is_symlink():
+                    continue
+                if folder.name in seen:
+                    continue
+                seen.add(folder.name)
+                try:
+                    stat = (folder / "record.json").stat()
+                    revision = (
+                        stat.st_mtime_ns,
+                        stat.st_ino,
+                        folder.name == self.active,
+                    )
+                    if self.cache.get(folder, (None,))[0] != revision:
+                        r = self.read_record(folder)
+                        row = {
+                            k: r[k]
+                            for k in ("id", "status", "createdAt", "mode", "best")
+                        }
+                        row["title"] = r["config"]["title"]
+                        if root == self.root:
+                            row["title"] = self.run_labels.get(r["id"], row["title"])
+                        row["bundled"] = root == history.BUNDLED
+                        row["attempts"] = len(r["events"])
+                        row["elapsed"] = r.get("elapsed")
+                        if root == history.BUNDLED and r.get("testReport"):
+                            winner = next(
+                                (e for e in r["events"] if e["id"] == r.get("frozen")),
+                                None,
+                            )
+                            if winner and winner.get("evaluation", {}).get("valid"):
+                                report = r["testReport"]
+                                row["scores"] = [
+                                    r["baseline"]["score"],
+                                    winner["evaluation"]["score"],
+                                    report["baseline"]["score"],
+                                    report["candidate"]["score"],
+                                ]
+                        self.cache[folder] = (revision, row)
+                    rows.append(self.cache[folder][1])
+                except (ValueError, OSError, KeyError, TypeError):
+                    rows.append(
+                        {
+                            "title": "项目记录损坏",
+                            "mode": "unknown",
+                            "status": "broken",
+                            "createdAt": "",
+                            "id": folder.name,
+                        }
+                    )
+        return sorted(rows, key=lambda r: r["createdAt"], reverse=True)
+
+    def read(self, path, query):
+        if path == "template" and not query:
+            return intake.template()
+        if path == "state" and not query:
+            return {
+                "sources": self.sources,
+                "records": self.summaries(),
+                "active": self.active,
+                "otherActive": bool(self.app.active or self.app.uploads.active),
+                "available": sys.platform == "darwin"
+                and os.access("/usr/bin/sandbox-exec", os.X_OK),
+                "search": {
+                    "bounds": BOUNDS,
+                    "presets": PRESETS,
+                    "maxCalls": MAX_SEARCH_CALLS,
+                },
+            }
+        fields = (
+            {"id"} if path in ("run", "stability", "frozen-source") else {"id", "pick"}
+        )
+        check(query.keys() == fields and all(len(v) == 1 for v in query.values()))
+        folder = self.folder(query["id"][0])
+        if path == "frozen-source":
+            try:
+                return frozen.view(*frozen.original(folder))
+            except ValueError as error:
+                raise self.problem(409, str(error)) from None
+        record = self.read_record(folder)
+        if path == "stability":
+            if report := stability.view(self.app.data, record):
+                return report
+            raise self.problem(404, "本实验没有已核验的复测报告")
+        if path == "run":
+            report = stability.view(self.app.data, record)
+            review = solution_review.view(self.app.data, folder, record)
+            if "checkMode" not in record or record.get("preflight", {}).get(
+                "feasibility"
+            ) != record.get("validation"):
+                record.get("preflight", {}).pop("feasibility", None)
+            cfg = record["config"]
+            files = history.snapshot(folder, record)
+            if technical := self.overview.view(folder, record, files):
+                record["technicalOverview"] = technical
+            if report:
+                record["stability"] = report
+            record.pop("solutionReview", None)
+            if review:
+                record["solutionReview"] = review
+            insights.annotate(record, folder, project=True)
+            record["developmentChecks"] = recheck.development(
+                files, cfg, record["baseline"], record["events"]
+            )
+            if points := insights.route_points(files, record):
+                record["routePoints"] = points
+            record["trustedBenchmark"] = "benchmark" in record["baseline"].get(
+                "artifacts", {}
+            ) and timed.matches(files, cfg)
+            record["userRules"] = generated.identified(files) or supplement.identified(
+                files, cfg
+            )
+            record["experiment"] = definition.contract(
+                files, cfg, record.get("strategy"), record.get("limit"), False
+            )
+            if record.get("study", {}).get("algorithmMode") == "full":
+                _visible_full_record(record)
+            if folder.parent == self.root and (
+                label := self.run_labels.get(record["id"])
+            ):
+                return record | {"displayTitle": label}
+            return record
+        if path == "version":
+            return history.select(folder, record, query["pick"][0])
+        if path == "download":
+            return history.download(folder, record, query["pick"][0])
+        raise self.problem(404, "未知的项目操作")
+
+    def comparison_plan(self, body, *, baseline, model_seed):
+        """Plan a local matched comparison using a registered baseline receipt."""
+        return self._write("plan", body, comparison=(baseline, model_seed))
+
+    def write(self, path, body):
+        return self._write(path, body)
+
+    def _write(self, path, body, *, comparison=None):
+        try:
+            if path in ("overview-preview", "overview"):
+                with self.app.guard:
+                    if self.app.closing:
+                        raise self.problem(503, "工作台正在关闭")
+                folder = self.folder(body.get("id"))
+                return self.overview.action(
+                    path, body, folder, self.read_record(folder)
+                )
+            with self.app.guard:
+                if self.app.closing:
+                    raise self.problem(503, "工作台正在关闭")
+                if path == "stop" and body.keys() == {"id"}:
+                    if not self.accepting or self.active != body["id"]:
+                        raise self.problem(409, "提案阶段已结束")
+                    self.stopped = self.stopped or now()
+                    return {"ok": True}
+                if path == "start":
+                    return self.start(body)
+                if not self.local.acquire(blocking=False):
+                    raise self.problem(409, "本地评测尚未完成")
+                if path in ("inspect", "plan", "selftest"):
+                    self.pending = self.pending_selftest = None
+            try:
+                return self.local_action(path, body, comparison=comparison)
+            finally:
+                self.local.release()
+        except BlockingIOError:
+            raise self.problem(409, "评测器自测尚未完成，请重新预检") from None
+        except (json.JSONDecodeError, UnicodeError, RecursionError, OverflowError):
+            raise self.problem(
+                400, "文件格式有误，请检查 UTF-8、JSON 与文件大小"
+            ) from None
+        except ValueError as error:
+            if path == "verify":
+                raise self.problem(409, "复算未通过，请检查记录与评测环境") from None
+            raise self.problem(400, str(error)[:160]) from None
+
+    def local_action(self, path, body, *, comparison=None):
+        if path == "inspect":
+            self.snapshot = self.reused = None
+            if body.keys() == {"reuse"}:
+                record, files = frozen.original(self.folder(body["reuse"]))
+                meta = frozen.draft(record, files)
+            elif body.keys() == {"id"} and body["id"] in self.roots:
+                files = scope.directory(self.roots[body["id"]])
+            elif body.keys() == {"files"}:
+                files = body["files"]
+            else:
+                raise self.problem(400, "请选择项目或本地文件夹")
+            if "reuse" not in body:
+                meta = intake.inspect(files)
+            self.snapshot = (meta["snapshot"], files)
+            native = gh_study.registered(files, meta["config"])
+            result = {
+                "fixedSeconds": 5
+                if native or timed.matches(files, meta["config"])
+                else environment.fixed_seconds(files)
+            }
+            if frozen.designer_local(files):
+                result["designerLocal"] = True
+                if message := frozen.block_reason(files, meta["config"]):
+                    result["localOnly"] = message
+            if native:
+                settings = json.loads(files["strategy.json"])
+                max_calls = gh_study.call_cap(files, meta["config"], native)
+                result["nativeSearch"] = {
+                    "strategy": settings["strategy"],
+                    "limit": min(settings["limit"], max_calls),
+                    "maxCalls": max_calls,
+                    **(
+                        {"maxIterations": iterations}
+                        if (iterations := gh_study.iteration_cap(native))
+                        else {}
+                    ),
+                    **(
+                        {"objective": native.SPEC["objective"]}
+                        if gh_study.distance(native)
+                        else {}
+                    ),
+                    **({"algorithmMode": "full"} if gh_study.full(native) else {}),
+                }
+            if "reuse" in body:
+                if native:
+                    result["nativeSearch"].update(
+                        limit=None, strategy=record["strategy"]
+                    )
+                self.reused = deepcopy(meta | result)
+            return meta | result
+        if path in ("plan", "selftest"):
+            base = {"config", "snapshot", "trusted"}
+            expected = base | (
+                {"examples"} if path == "selftest" else {"limit", "strategy"}
+            )
+            optional = (
+                {"approvedDependencies"}
+                if path == "selftest"
+                else {"approvedDependencies", "checkMode", "examples"}
+            )
+            check(
+                body.keys() - optional == expected and body["trusted"] is True,
+                "请先检查并确认本地项目可信",
+            )
+            check(
+                self.snapshot and body["snapshot"] == self.snapshot[0],
+                "项目已变化，请重新导入",
+            )
+            files = self.snapshot[1]
+            config = body["config"]
+            check(isinstance(config, dict) and config.keys() <= scope.FIELDS)
+            if self.reused:
+                body = frozen.validate(self.reused, files, body)
+            native = gh_study.registered(files, config)
+            env = intake.dependency_info(files, config)
+            check(not env["error"], env["error"])
+            check(
+                env["dependencies"] == body.get("approvedDependencies", []),
+                "请核对并确认项目依赖",
+            )
+            if env["dependencies"] and not native:
+                config = config | {"environment": environment.prepare(files)}
+            if path == "selftest":
+                check(
+                    not native,
+                    "此任务的业务检查由登记运行器执行，可在基线中查看逐例结果",
+                )
+                intake.validate_test(files, config)
+                binding = self.selftests.binding(body["snapshot"], config)
+                return self.selftests.run(files, config, binding, body["examples"])
+            check(
+                "examples" not in body or isinstance(body["examples"], list),
+                "评测器自测须提供 JSON 数组",
+            )
+            examples_sha = self.selftests.examples_sha(
+                files, config, body.get("examples")
+            )
+            started = monotonic()
+            try:
+                model_policy = routing.snapshot()
+                replay_record = None
+                if comparison is not None:
+                    baseline, model_seed = comparison
+                    model_policy = model_policy | {"seed": model_seed}
+                    routing.validate(model_policy)
+                    config, replay_record = self._comparison_receipt(
+                        files, config, baseline
+                    )
+                plan = search.prepare(
+                    files,
+                    config,
+                    body["strategy"],
+                    body["limit"],
+                    replay_record=replay_record,
+                    model_policy=model_policy,
+                    contextual=True,
+                    check_mode=feasibility.validate_mode(body.get("checkMode", "auto")),
+                )
+            except gh_native.RunnerUnavailable as exc:
+                raise ValueError(str(exc)) from None
+            except ImportError as exc:
+                module = (
+                    exc.name if exc.name and exc.name.isidentifier() else "项目依赖"
+                )
+                raise ValueError(
+                    f"预检未通过 · 无法加载依赖 {module}，请检查 uv 环境"
+                ) from None
+            except ValueError as exc:
+                raise ValueError(
+                    preflight.project_error(files, body["config"], exc)
+                ) from None
+            binding = self.selftests.binding(body["snapshot"], plan["config"])
+            dedicated = bool(native) or timed.matches(files, plan["config"])
+            gate, evidence = self.selftests.read(
+                files, config, binding, examples_sha, dedicated=dedicated
+            )
+            restriction = frozen.block_reason(files, plan["config"])
+            if restriction:
+                gate = {"blocked": True, "message": restriction, "status": "restricted"}
+            if comparison is not None and gate["blocked"]:
+                raise self.problem(409, gate["message"])
+            plan["preflight"] = preflight.stamp(started)
+            if "validation" in plan:
+                plan["preflight"]["feasibility"] = plan["validation"]
+            trusted = "benchmark" in plan["baseline"].get(
+                "artifacts", {}
+            ) and timed.matches(files, plan["config"])
+            reuse = self.holdout_usage.count(plan["testHash"])
+            ticket = None if restriction else uuid4().hex
+            with self.app.guard:
+                self.pending = None if restriction else (ticket, files, plan)
+                self.pending_selftest = (
+                    binding,
+                    examples_sha,
+                    gate,
+                    evidence,
+                    dedicated,
+                )
+            baseline = (
+                _client_full_eval(plan["baseline"])
+                if gh_study.full(native)
+                else plan["baseline"]
+            )
+            return {
+                "ticket": ticket,
+                **(
+                    {"config": plan["config"]}
+                    if environment.long_task(plan["config"])
+                    else {}
+                ),
+                "baseline": baseline,
+                "selftestGate": gate,
+                **({"study": plan["study"]} if "study" in plan else {}),
+                **{
+                    k: plan[k] for k in ("promptPreview", "qualityContext") if k in plan
+                },
+                "developmentChecks": recheck.development(
+                    files, config, plan["baseline"], []
+                ),
+                "holdoutReuse": reuse,
+                "trustedBenchmark": trusted,
+                "userRules": generated.identified(files)
+                or supplement.identified(files, plan["config"]),
+                "experiment": definition.contract(
+                    files, plan["config"], plan["strategy"], plan["limit"], False
+                ),
+            } | {
+                k: plan[k]
+                for k in (
+                    "token",
+                    "preview",
+                    "testHash",
+                    "preflight",
+                    "proposalContext",
+                )
+            }
+        if path == "verify" and body.keys() == {"id"}:
+            folder = self.folder(body["id"])
+            check(
+                self.read_record(folder)["status"]
+                in ("completed", "blocked", "stopped")
+            )
+            return search.verify(folder)
+        raise self.problem(400, "请核对项目操作")
+
+    @staticmethod
+    def _comparison_receipt(files, config, baseline):
+        # Replay does not apply the new-plan checks for scope, delivery, or the
+        # live environment. Apply those checks before reusing historical evidence.
+        config = {"searchGuards": {}} | config
+        scope.validate(files, config)
+        history.delivery_files(files, config)
+        study = gh_study.registered(files, config)
+        check(study is not None, "公平对照仅支持有基线回执的登记项目")
+        check(type(baseline) is dict, "请提供登记原版的基线回执")
+        if study is gh_b:
+            check(baseline.get("baselineSource") == "official5s", "须提供 GH1000 原版基线")
+        search.check_environment(study)
+        return config, {"baseline": deepcopy(baseline)}
+
+    def start(self, body):
+        if (
+            self.active
+            or self.app.active
+            or self.app.uploads.active
+            or not self.pending
+            or self.local.locked()
+        ):
+            raise self.problem(409, "已有实验运行或计划失效")
+        ticket, files, plan = self.pending
+        expected = {"ticket": ticket, "confirm": plan["token"], "consent": True}
+        if plan["limit"] > 4:
+            check(type(body.get("confirmLimit")) is int, "请再次确认调用上限")
+            expected.update(confirmLimit=plan["limit"])
+        check(body == expected and body["consent"] is True, "请核对授权和计划")
+        binding, examples_sha, planned_gate, evidence, dedicated = self.pending_selftest
+        if planned_gate["blocked"]:
+            raise self.problem(409, planned_gate["message"])
+        config = plan["config"]
+        with self.selftests.locked(files, config, dedicated=dedicated):
+            gate, latest = self.selftests.read(
+                files, config, binding, examples_sha, dedicated=dedicated
+            )
+            if gate["blocked"]:
+                raise self.problem(409, gate["message"])
+            if latest != evidence:
+                raise self.problem(409, "评测器自测结果已变化，请重新预检")
+            key = uuid4().hex
+            check(not self.root.is_symlink())
+            self.root.mkdir(exist_ok=True, mode=0o700)
+            folder = self.root / key
+            record = search.begin(folder, files, plan)
+        self.pending_selftest = None
+        self.active, self.pending, self.stopped, self.accepting = key, None, None, True
+        self.worker = Thread(
+            target=self.execute, args=(folder, files, record), daemon=False
+        )
+        self.worker.start()
+        return {"id": key}
+
+    def execute(self, folder, files, record):
+        def admit(event):
+            with self.app.guard:
+                if self.stopped:
+                    return False
+                event["at"] = now()
+                return True
+
+        def finish():
+            with self.app.guard:
+                self.accepting = False
+                return self.stopped
+
+        try:
+            agents = {name: codex(name) for name in record["modelPolicy"]["weights"]}
+            trial = search.Trial(folder, files, record, agents)
+            asyncio.run(trial.run(admit, finish))
+        except (
+            asyncio.CancelledError,
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+            ArithmeticError,
+            AssertionError,
+        ) as error:
+            finish()
+            logging.getLogger(__name__).error(
+                "Project experiment interrupted: %s", type(error).__name__
+            )
+            last = record["events"][-1] if record["events"] else {}
+            if last.get("verdict") == "interrupted":
+                record["elapsed"] = last["elapsed"]
+            record.update(
+                status="interrupted",
+                reason=(
+                    "uv 项目环境不可用，请检查依赖缓存并重新预检"
+                    if "environment" in record["config"] and not record["events"]
+                    else last["reason"]
+                    if last.get("verdict") == "interrupted"
+                    else str(error)
+                    if isinstance(error, gh_native.RunnerUnavailable)
+                    else "调度中断，请检查本机环境与已保存版本"
+                ),
+                selected="P00",
+                stopReason="engine_error",
+                completedAt=now(),
+            )
+            history.store(folder, record)
+        finally:
+            with self.app.guard:
+                self.active = None
+                self.accepting = False

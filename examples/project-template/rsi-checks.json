@@ -1,0 +1,5 @@
+[
+  {"name":"合法选点","outputs":[6],"score":2},
+  {"name":"超过上界","outputs":[11],"score":null},
+  {"name":"布尔值","outputs":[true],"score":null}
+]

@@ -1,0 +1,6 @@
+.gallery-feature { background:var(--tint) }
+.gallery-actions { display:flex; gap:8px; flex-wrap:wrap }
+.gallery-actions a { display:inline-flex; align-items:center; text-decoration:none }
+.gallery-archive > summary { padding:16px var(--gap); color:var(--muted); font-size:13px }
+.gallery-archive[open] > summary,.gallery-archive > .record-row:not(:last-child),
+.gallery-archive > .example-row:not(:last-child) { border-bottom:1px solid var(--line) }

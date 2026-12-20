@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "title": "GH1000 · PyVRP 5 秒实验 B · 总距离",
+  "description": "1000 位客户，PyVRP 0.14.0，seed=42，每实例限时 5 秒，使用专用本机运行器。整数十分位距离和旅行时间，允许等待，必须覆盖全部客户且各一次，校验容量、服务开始时间窗、回仓时限。以每例相同种子的原版为参照，任何一例车次增加都拒绝。允许修改参数、邻域算子、接受准则、重启与搜索调度。禁止依赖案例编号、参考路线或特定答案。",
+  "goal": "最小化六例配送总距离（DIMACS），任一实例不得比本组同种子原版增加车次。六例相对距离改善率的均值仅供参考。独立测试集冻结后沿用同一计分和车次限制。",
+  "direction": "min",
+  "entry": "solver.py:solve",
+  "evaluator": "judge.py:evaluate",
+  "development": "dev.json",
+  "test": "test.json",
+  "targets": [
+    "policy.py#block:parameters",
+    "policy.py#block:neighbourhood",
+    "policy.py#block:restart",
+    "policy.py#block:search",
+    "policy.py#block:acceptance"
+  ],
+  "guards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  },
+  "searchGuards": {
+    "vehicles1": "min",
+    "vehicles2": "min",
+    "vehicles3": "min",
+    "vehicles4": "min",
+    "vehicles5": "min",
+    "vehicles6": "min"
+  }
+}

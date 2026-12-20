@@ -1,0 +1,76 @@
+[hidden] { display:none !important }
+#studio { display:grid; grid-template-columns:max(320px,30%) minmax(0,1fr); height:calc(100dvh - var(--bar)) }
+aside { border-right:1px solid var(--line) }
+#run { height:100%; display:flex; flex-direction:column; min-height:0 }
+.ledger { padding:16px var(--pad) 24px; overflow:auto; flex:1; overflow-wrap:anywhere }
+.drop {
+  display:flex; align-items:center; gap:8px; position:relative; overflow:hidden;
+  grid-column:1/-1; border:1px dashed #aab0d0; border-radius:7px; padding:10px;
+  background:white; font-size:13px; color:var(--muted)
+}
+.drop span { min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+.drop b { color:var(--accent); margin-left:auto; font-weight:550; white-space:nowrap }
+.drop.ready { border-style:solid; border-color:#ccd1e4; color:var(--ink) }
+.ready .icon { color:var(--green) }
+.drop:hover,.drop:focus-within { background:#fafaff; border-color:var(--accent) }
+.drop:focus-within { outline:2px solid var(--accent); outline-offset:2px }
+.drop input { position:absolute; inset:0; width:100%; height:100%; opacity:0 }
+#studio h1 { font-size:clamp(23px,2.2vw,31px) }
+.heading { align-items:flex-start; margin-bottom:20px }
+.heading p { color:var(--muted); margin:7px 0 0 }
+article { padding-block:clamp(22px,4vh,44px); padding-inline:clamp(22px,3.8vw,72px) }
+article > * { max-width:940px; margin-inline:auto }
+.downloads { display:flex; align-items:center; flex-wrap:wrap; gap:4px 17px; color:var(--muted); font-size:12px }
+.downloads button { font:12px var(--mono) }
+.authorization { background:var(--paper); border-radius:10px; padding:18px 22px; margin-block:24px }
+.authorization h2 { margin:0 }
+.authorization small { margin-left:12px }
+.authorization .primary { padding:9px 16px }
+#error { margin:14px 20px 0; padding:10px 14px; background:#fff1de; color:#82410e;
+  border-radius:7px; max-height:25vh; overflow:auto; overflow-wrap:anywhere }
+#summary { max-height:42vh; overflow:auto }
+.consent { display:flex; gap:7px; align-items:baseline; margin-top:14px; cursor:pointer }
+.consent input { flex:none }
+.ledger .line { margin-top:0 }
+.ledger p { font-size:13px; color:var(--muted) }
+.entry { display:flex; margin-block:7px; width:100%; align-items:center; padding:11px;
+  background:white; border:1px solid var(--line); font-size:12px; gap:10px }
+.entry b,.entry strong { font:600 13px var(--mono) }
+.entry strong { margin-left:auto; white-space:normal; overflow-wrap:anywhere }
+.entry[aria-pressed=true] { color:var(--accent); border-color:#aaa1df; background:#eae7ff }
+#chart { height:auto; min-height:0; overflow:auto }
+#chart svg { min-width:100%; max-width:none; height:auto }
+#chart text { paint-order:stroke; stroke:var(--paper); stroke-width:4px; stroke-linejoin:round }
+.metrics { gap:8px; flex-wrap:wrap }
+.metrics > div { min-width:110px }
+.metrics strong { font-size:clamp(16px,1.6vw,24px) }
+@media (max-width:900px) {
+  #studio { grid-template-columns:320px minmax(0,1fr) }
+  aside { height:auto; min-height:0 }
+  .example { padding:14px }
+  .line { flex-wrap:wrap }
+  .heading { flex-wrap:wrap }
+  nav { padding-inline:10px; font-size:13px }
+  nav button[data-tab] { gap:3px }
+}
+@media (max-width:740px) {
+  :root { --bar:52px }
+  #studio { display:block; height:auto }
+  aside { border:0 }
+  #create,#run { height:auto }
+  #run .ledger { max-height:38vh; flex:auto }
+  nav { height:46px }
+  article { padding:20px 14px }
+  main { min-height:48vh }
+  .metrics div { min-width:86px }
+  .entry { padding:7px }
+  .rules button { gap:10px }
+}
+.holdout { margin-top:12px; padding:10px 14px; background:var(--paper); border-left:3px solid var(--accent); font-size:13px }
+.holdout p { margin:3px 0 }
+.holdout code { font-size:11px; color:var(--muted); white-space:normal; overflow-wrap:anywhere }
+#generalization { padding:14px 18px; background:var(--paper); border-radius:10px; margin-block:18px }
+#generalization .line { margin-top:0; flex-wrap:wrap }
+#generalization p { margin:5px 0; font-size:13px }
+#generalization .metrics { margin-top:10px }
+#generalization .metrics strong { font-size:17px }

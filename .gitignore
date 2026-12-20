@@ -1,0 +1,16 @@
+.DS_Store
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Keep local work logs and generated artifacts out of future commits.
+.scratch/

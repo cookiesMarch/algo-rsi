@@ -1,0 +1,69 @@
+{
+  "algorithm": "ALNS",
+  "seed": 42,
+  "solverSeconds": 5,
+  "round_func": "dimacs",
+  "initialSolution": {
+    "method": "time_window_aware_sequential_insertion",
+    "seedCustomer": "earliest_due",
+    "distanceWeight": 1.0,
+    "timeShiftWeight": 0.15,
+    "fallback": "all_feasible_positions_before_new_route"
+  },
+  "neighbours": 32,
+  "destroy": {
+    "operators": [
+      "random",
+      "worst_distance",
+      "related_space_time",
+      "route_segment"
+    ],
+    "minCustomers": 10,
+    "maxCustomers": 40,
+    "sampling": "uniform_integer",
+    "relatedWeights": {
+      "distance": 0.5,
+      "windowMidpoint": 0.35,
+      "demand": 0.15
+    }
+  },
+  "repair": {
+    "operators": [
+      "cheapest_feasible",
+      "regret_2"
+    ],
+    "fallback": "all_feasible_positions_before_new_route",
+    "prioritiseSingleOption": true
+  },
+  "localSearch": {
+    "operators": [
+      "relocate_1",
+      "swap_1_1",
+      "two_opt_intra"
+    ],
+    "mode": "first_improvement",
+    "maxPasses": 1,
+    "scope": "affected_routes"
+  },
+  "selection": {
+    "method": "independent_roulette",
+    "initialWeight": 1.0,
+    "reaction": 0.2,
+    "minWeight": 0.1,
+    "update": "after_each_attempt",
+    "rewards": {
+      "globalBest": 8,
+      "improvesCurrent": 4,
+      "accepted": 1,
+      "rejected": 0
+    }
+  },
+  "acceptance": {
+    "method": "simulated_annealing",
+    "relativeLoss": 0.005,
+    "initialProbability": 0.5,
+    "finalProbability": 0.01,
+    "schedule": "geometric_by_elapsed_fraction_after_construction",
+    "feasibleOnly": true
+  }
+}

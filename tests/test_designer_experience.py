@@ -1,0 +1,181 @@
+"""Exercise the browser's first discussion preview with local project data."""
+
+import json
+import subprocess
+from pathlib import Path
+
+from algo_rsi.projects import intake
+from algo_rsi.server import Workspace
+
+
+def test_designer_first_preview_and_existing_judge_path(tmp_path):
+    repo = Path(__file__).resolve().parents[1]
+    files = {
+        "solver.py": "def solve(case):\n    return case['due']\n",
+        "dev.json": '[{"due": 3, "capacity": 5}]',
+        "test.json": '[{"due": 5, "capacity": 9}]',
+    }
+    config = intake.inspect(files)["config"] | {"targets": [], "test": "test.json"}
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    draft = app.write(
+        "/api/assistant/prepare", {"unified": True, "files": files, "config": config}
+    )
+    existing_files = files | {
+        "judge.py": "def evaluate(run, data):\n    return {'valid': True, 'score': 0, 'direction': 'min'}\n"
+    }
+    existing = intake.inspect(existing_files)
+    fixtures = json.dumps([files, config, draft, existing], ensure_ascii=False)
+    result = subprocess.run(
+        ["node", "--input-type=module"],
+        cwd=repo,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=10,
+        input=f"const [files,config,draft,existing]={fixtures}\n"
+        + r"""
+        import assert from 'node:assert/strict'
+        import {openAssistant} from './web/assistant.js'
+        import {intakeSummary} from './web/intake.js'
+        import {confirmation,prepared} from './web/preflight.js'
+
+        const budget='单次求解 ≤ 3 秒 · 搜索总时限 30 秒 · 调用上限 2 次'
+        const readout=intakeSummary(existing,{...config},budget).split('<details')[0]
+        assert.match(readout,/选择已有评测器/)
+        assert.match(readout,/搜索总时限 30 秒/)
+        const reuse=intakeSummary(existing,{...existing.config,goal:'最小化成本',description:''})
+        assert.match(reuse,/复用 <code>judge\.py:evaluate/)
+        assert.match(reuse,/data-intake="description"/)
+        assert.doesNotMatch(reuse,/data-intake="assist"/)
+
+        const plan={
+          config:{...existing.config,goal:'最小化延误',solverSeconds:3},
+          experiment:{description:'单机排程',constraints:'容量不得超过 5'},
+          baseline:{score:4,valid:true},strategy:{seconds:30,iterations:2},limit:2,
+          selftestGate:{blocked:true,status:'failed'}
+        }
+        const preflight=prepared(plan,false)
+        assert.match(preflight,/class="plan-definition" open/)
+        assert.match(preflight,/容量不得超过 5/)
+        assert.match(preflight,/总预算 30 秒 · 调用上限 2 次 · 单次求解 ≤ 3 秒/)
+        assert.match(preflight,/data-act="authorize" disabled>自测通过后才能启动/)
+        assert.match(confirmation(plan),/容量不得超过 5/)
+
+        const nodes=new Map()
+        const events={}
+        const panel={
+          setAttribute(){}, scrollIntoView(){}, querySelector(){return {}},
+          addEventListener(key,handler){events[key]=handler},
+          querySelectorAll(key){
+            return key.includes('"region"') && selected?[{value:selected}]:[]
+          }
+        }
+        const page={prepend(){},addEventListener(){}}
+        nodes.set('page',page)
+        nodes.set('solverSeconds',{value:'3'})
+        let selected, markup
+        Object.defineProperty(panel,'innerHTML',{set(value){
+          markup=value
+          for (const key of nodes.keys()) if (key.startsWith('assistant-')) nodes.delete(key)
+          for (const [,key] of value.matchAll(/id="([^"]+)"/g))
+            nodes.set(key,{value:'',focus(){}})
+          if (nodes.has('assistant-direction')) nodes.get('assistant-direction').value='min'
+        }})
+        globalThis.document={getElementById:key=>nodes.get(key),createElement:()=>panel}
+        let preview
+        globalThis.fetch=async (url,request)=>{
+          if (url.endsWith('/prepare')) return {ok:true,json:async()=>draft}
+          assert.match(url,/\/preview$/)
+          preview=JSON.parse(request.body)
+          return {ok:true,json:async()=>({payload:{message:preview.message}})}
+        }
+        const click=key=>events.click({target:{closest:()=>({
+          id:'assistant-'+key,hasAttribute:()=>false
+        })}})
+        const settle=()=>new Promise(setImmediate)
+        const input={files,config,limit:2,strategy:{seconds:30}}
+        await openAssistant(input,null,()=>{})
+        assert.match(markup,/首轮需求/)
+        assert.match(markup,/参数优化、算法增强和自主发现/)
+        assert.match(markup,/搜索总时限.*30 秒/)
+        assert.doesNotMatch(markup,/name="region"[^>]* checked/)
+        click('preview')
+        await settle()
+        assert.equal(preview,undefined)
+        assert.match(nodes.get('assistant-error').textContent,/勾选一个可进化范围/)
+        selected='solver.py#function:solve'
+        nodes.get('assistant-message').value='希望减少延误；超过容量的结果必须拒绝。'
+        click('preview')
+        await settle()
+        assert.match(markup,/本轮将发送给 Codex 的内容/)
+        assert.match(markup,/id="assistant-send"[^>]*disabled/)
+        assert.deepEqual(preview.definition.targets,[selected])
+        assert.equal(preview.designTests,true)
+        assert.equal(preview.consent,false)
+        assert.equal(preview.sample,false)
+        assert.deepEqual(preview.read,[])
+        process.stdout.write(JSON.stringify(preview))
+        """,
+    )
+    preview = app.write("/api/assistant/preview", json.loads(result.stdout))["payload"]
+    assert "减少延误" in json.dumps(preview, ensure_ascii=False)
+    assert "test.json" not in json.dumps(preview, ensure_ascii=False)
+    assert app.assistant.calls == 0
+
+
+def test_project_review_dependency_focus_and_inferred_scope_require_selection():
+    repo = Path(__file__).resolve().parents[1]
+    files = {
+        "solver.py": "def solve(data):\n    return data\n",
+        "judge.py": "def evaluate(run, data):\n    return run(data)\n",
+        "dev.json": "[1]",
+    }
+    inspected = intake.inspect(files)
+    assert inspected["config"]["evaluator"] and inspected["config"]["targets"]
+    subprocess.run(
+        ["node", "--input-type=module"],
+        cwd=repo,
+        check=True,
+        text=True,
+        timeout=10,
+        input=f"const inspected={json.dumps(inspected, ensure_ascii=False)}\n"
+        + r"""
+        import assert from 'node:assert/strict'
+        const trace=[]
+        const nodes=new Map()
+        const node=id=>({
+          id, hidden:false, classList:{contains:()=>false},
+          querySelector:()=>node('child'), querySelectorAll:()=>[],
+          addEventListener(){}, insertAdjacentHTML(){}, setAttribute(){},
+          scrollIntoView(options){trace.push(['scroll',id,options])},
+          focus(options){trace.push(['focus',id,options])}
+        })
+        globalThis.document={
+          body:node('body'), addEventListener(){},
+          querySelector(selector){
+            if(!nodes.has(selector) && selector!=='#approve-deps') nodes.set(selector,node(selector.slice(1)))
+            return nodes.get(selector)??null
+          }
+        }
+        globalThis.location={search:'',pathname:'/projects'}
+        globalThis.fetch=()=>new Promise(()=>{})
+        globalThis.setInterval=()=>0
+        const {focusReviewField,initialTargets}=await import('./web/projects.js')
+
+        focusReviewField('dependencies')
+        assert.equal(nodes.get('#dependencies').tabIndex,-1)
+        assert.deepEqual(trace.splice(0),[
+          ['scroll','dependencies',{block:'center'}],
+          ['focus','dependencies',{preventScroll:true}]
+        ])
+        nodes.set('#approve-deps',node('approve-deps'))
+        focusReviewField('dependencies')
+        assert.deepEqual(trace.map(entry=>entry[1]),['approve-deps','approve-deps'])
+
+        assert.deepEqual(initialTargets(inspected),[])
+        assert.deepEqual(initialTargets({...inspected,config:{...inspected.config,evaluator:''}}),[])
+        assert.deepEqual(initialTargets(inspected,true),inspected.config.targets)
+        assert.deepEqual(initialTargets({...inspected,nativeSearch:{algorithmMode:'full'}}),inspected.config.targets)
+        assert.deepEqual(initialTargets({...inspected,intake:{configured:['targets']}}),inspected.config.targets)
+        """,
+    )

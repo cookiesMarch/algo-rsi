@@ -1,0 +1,8 @@
+diff --git a/vrptw/priority.py b/vrptw/priority.py
+index 76a7e89dc262fdeeb86db259291e75aa8032f1b4..9f1d9809a39b8a26576b06f63beefaa8a4ce5333 100644
+--- a/vrptw/priority.py
++++ b/vrptw/priority.py
+@@ -1,2 +1,2 @@
+ def priority(cost: float, second: float, demand: int, due: int) -> float:
+-    return second - cost
++    return min(20, second - cost) - (0.15 * cost)
