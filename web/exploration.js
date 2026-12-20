@@ -1,4 +1,4 @@
-import {researchJournal,methodOverview,researchMemory,researchOverview,technicalOverview,versionStory} from './research.js'
+import {researchJournal,methodOverview,researchOverview,technicalOverview,versionStory} from './research.js'
 import {isNativeStudy,meanGainPct,studyScoreLabel} from './gh-results.js'
 import {bksComparison,chart,displayObjective,legacyBenchmarkField,mountCurve,packingGap,packingLayout} from './curve.js'
 import {sampleNote} from './gallery.js'
@@ -13,14 +13,14 @@ const stamp = date=>{
   return d.toLocaleString('sv-SE',{hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0')
 }
 const config = record=>record.config??record.inputs
-const hypothesis = row=>row.hypothesis??row.receipt?.response?.hypothesis
+
 const link = row=>`<button type="button" class="cite" data-pick="${h(row.id)}">${h(row.id)}</button>`
-const trail = rows=>rows.map(link).join('<span class="arrow"> → </span>')
+
 const pair = (before,after)=>[before,after].every(Number.isFinite)?fmt(before)+' → '+fmt(after):'—'
 const value = entry=>typeof entry==='number'?entry:score({evaluation:entry})
 const valid = row=>score(row)!=null
 const improves = row=>valid(row)&&row.verdict==='promoted'
-const intent = row=>hypothesis(row)?`<span class="intention">提案思路</span> ${h(hypothesis(row))}`:''
+
 const unit = (record,key)=>record.routePoints||record.study?({distance:'路程',vehicles:'车次',waiting:'等待'})[key]??key:key
 
 export function improvement(a,b,direction) {
@@ -315,74 +315,25 @@ function visual(record,parent,row) {
     <figcaption>客户访问顺序 · 颜色区分车辆，数字表示车内顺序，连线仅示意先后。</figcaption></figure>`
 }
 
-function directionTitle(row) {
-  const text=hypothesis(row)?.split(/[，。、；:：\n]/)[0]?.trim()
-  return text ? h(text.length>31?text.slice(0,30)+'…':text) : '探索记录'
-}
-
-function observed(record,parent,row) {
-  if (!parent || !valid(row)) return ''
-  const diff=row.change
-  return `<p>${link(parent)} → ${link(row)}　${h(changes(record,parent,row))}。</p>
-    ${diff?.after?`<div class="formula"><span>改动摘录</span><code>${h(diff.after)}</code></div>`:''}`
-}
-
 function overview(record,rows) {
   const index=new Map(rows.map(r=>[r.id,r]))
-  const winner=index.get(record.best)??rows[0], parent=index.get(winner.parent)
+  const winner=index.get(record.best)??rows[0]
   const chain=[], seen=new Set()
   for(let node=winner;node&&!seen.has(node.id);node=index.get(node.parent)) {
     chain.unshift(node)
     seen.add(node.id)
   }
-  const first=rows.find(improves)
-  const same=rows.filter(r=>r!==winner&&valid(r)&&score(r)===score(winner))
-  const failures=rows.filter(r=>r.phase==='finished'&&!valid(r))
-  const regressions=rows.filter(r=>{
-    const p=index.get(r.parent)
-    return p&&valid(p)&&valid(r)&&(score(r)-score(p))*(config(record).direction==='min'?1:-1)>0
-  })
-  const list=items=>items.slice(0,6).map(link).join('、')+(items.length>6?' 等 '+items.length+' 个版本':'')
-  const bestChain=chain.length>9?trail(chain.slice(0,2))+' → … → '+trail(chain.slice(-6)):trail(chain)
-  const summary=record.status==='running'?'当前最佳':'最佳分支'
   const guards=config(record).guards??{}
   const guardsOnly=Object.keys(guards).filter(k=>!Object.hasOwn(config(record).searchGuards??{},k))
   const guardNote=guardsOnly.length&&config(record).test?`<p>仅独立复评限制${guardsOnly.map(k=>' '+h(unit(record,k))+(guards[k]==='min'?'不增加':'不减少')).join('、')}。开发阶段按当时的搜索规则计分。${guardsOnly.includes('vehicles')?'车次增加的候选仍可参与搜索和选亲。':''}</p>`:''
-  const branches=same.length?same.slice(0,3).map(r=>{
-    const prev=index.get(r.parent)
-    return prev?trail([prev,r]):link(r)
-  }).join('、'):''
-  const worst=regressions.sort((a,b)=>Math.abs(score(b)-score(index.get(b.parent)))-Math.abs(score(a)-score(index.get(a.parent))))[0]
   const objective=displayObjective(record)
-  const shownScore=row=>objective.metric?h(objective.label)+' '+h(objective.fmt(objective.read(row))):
-    studyScoreLabel(record.study)+' '+fmt(score(row))
   const methods=methodOverview(record,chain,objective)
-  const secondary=(!methods&&first&&first!==winner)||same.length||worst||failures.length||guardNote
+  const fallback=winner.parent?'获胜路径记录不完整':record.status==='running'?'等待有效改善':'保留基线'
   return `<div class="stories">
-    ${methods || (parent?`<section><h3>${summary} · ${directionTitle(winner)}</h3>
-      <p class="journey">${bestChain}</p>
-      ${hypothesis(winner)?`<p>${intent(winner)}</p>`:''}
-      ${observed(record,parent,winner)}
-      ${visual(record,rows[0],winner)}
-      </section>`:`<section><h3>${record.status==='running'?'等待有效改善':'保留基线'}</h3>
-         <p>${link(rows[0])} ${shownScore(rows[0])}，${rows.length>1?'尚无已验证的开发改善。':'没有已完成的候选。'}</p></section>`)}
+    ${methods || `<section><h3>${fallback}</h3>
+      <p>${link(winner)} ${h(objective.label)} ${h(objective.fmt(objective.read(winner)))}</p></section>`}
     ${methods?visual(record,rows[0],winner):''}
-    ${methods&&winner.change?.after?`<details><summary>最佳版本改动摘录</summary>${observed(record,parent,winner)}</details>`:''}
-    ${secondary?'<details><summary>其他探索与失败</summary>':''}
-    ${!methods&&first&&first!==winner?`<section><h3>首次改善 · ${directionTitle(first)}</h3>
-      ${observed(record,index.get(first.parent),first)}</section>`:''}
-    ${same.length?`<section><h3>同分方案</h3><p>${branches} 同为${shownScore(winner)}，${same.length>3?'另有 '+(same.length-3)+' 个同分版本。':''}保留先达到该结果的 ${link(winner)}。</p></section>`:''}
-    ${worst||failures.length||guardNote?`<section><h3>退化与限制</h3>
-      ${worst?`<p>相对亲本退化最多的一次</p>${observed(record,index.get(worst.parent),worst)}`:''}
-      ${failures.length?`<p>${list(failures)} 未计分。${h(failures[0].evaluation?.searchGuard?failures[0].evaluation.feedback:'可查看各版本失败原因。')}</p>`:''}
-      ${record.study?['guard','performance','invalid','execution_error'].map((key,i)=>{
-        const group=failures.filter(r=>r.evaluation?.artifacts?.stages?.at(-1)?.status===key)
-        if (!group.length) return ''
-        return `<p>${['硬约束淘汰','性能筛退','评测无效','执行失败'][i]} · ${list(group)}。首例 ${h(group[0].evaluation.artifacts.stages.at(-1).reason)}</p>`
-      }).join(''):''}
-      ${guardNote}</section>`:''}
-    ${secondary?'</details>':''}
-    ${!methods&&rows.length>1?'<small>提案思路来自原始记录。分数和指标均为实测，单项改动的独立作用尚未验证。</small>':''}
+    ${guardNote}
   </div>`
 }
 
@@ -424,13 +375,12 @@ const panels={overview:'探索概述',tree:'进化',programs:'程序'}
 export function exploration(record,rows,chosen,tree,results='',technicalDetails=null) {
   const tabs=results?{overview:'AI 概述',tree:'进化过程',programs:'程序版本',results:record.status==='running'?'当前结果':'最终结果'}:panels
   const story=technicalDetails?technicalOverview(record,rows):record.study?.algorithmMode==='full'?researchOverview(record,rows):overview(record,rows)
-  const memory=researchMemory(record,rows,displayObjective(record))
-  return `${circleComparison(record,rows)}${chart(rows,chosen,record,record.status==='running')}<div class="explore">
+  return `${circleComparison(record,rows)}<div class="explore">
     <div class="explore-tabs" role="group" aria-label="探索视图">
       ${Object.entries(tabs).map(([key,title])=>`<button type="button" data-explore="${key}">${title}</button>`).join('')}
     </div>
-    <div data-panel="overview">${story}${memory?'<details><summary>研究记忆</summary>'+memory+'</details>':''}</div>
-    <div data-panel="tree" hidden>${tree}</div>
+    <div data-panel="overview">${story}</div>
+    <div data-panel="tree" hidden>${chart(rows,chosen,record,record.status==='running')}${tree}</div>
     <div data-panel="programs" hidden></div>
     ${results?`<div data-panel="results" hidden>${results}</div>`:''}
   </div>`

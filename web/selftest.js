@@ -26,10 +26,12 @@ export function testExamples(container) {
   return input?.value.trim()?parseExamples(input.value):input?.dataset.edited?[]:undefined
 }
 
-export async function testBeforePlan(container, examples) {
-  if (container.hidden || !examples?.some(row=>row?.score===null) ||
-      !examples.some(row=>Number.isFinite(row?.score))) return
-  const result=evidence??await runChecks(examples, true)
+export async function testBeforePlan(container, examples, localChecks=false) {
+  if (container.hidden) return
+  if (!localChecks && (!examples?.some(row=>row?.score===null) ||
+      !examples.some(row=>Number.isFinite(row?.score)))) return
+  // Reused drafts keep the original fixtures on the server. Never import an old pass.
+  const result=evidence??await runChecks(localChecks?[]:examples, true)
   if (['passed','unavailable'].includes(result?.status) && !result.selftestGate?.blocked) return
   container.querySelector('details').open=true
   throw Error(selftestGateMessage(result?.selftestGate))

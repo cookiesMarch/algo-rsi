@@ -107,10 +107,11 @@
 .technical-overview>header p { max-width:76ch; font-size:16px; margin-bottom:10px }
 .technical-overview>section { margin-bottom:16px }
 .technical-overview>section>h2 { font-size:18px; margin:0 0 10px }
-.technical-stages,.technical-next { list-style:none; padding:0; margin:0 0 12px }
-.technical-stages>li,.technical-next>li { padding:4px 0 13px; break-inside:avoid }
-.technical-stages>li+li,.technical-next>li+li { border-top:1px solid var(--line) }
-.technical-overview .technical-tradeoff { color:var(--muted) }
+.technical-stages { counter-reset:stage; list-style:none; padding:0; margin:0 0 12px }
+.technical-stages>li h3::before { counter-increment:stage; content:counter(stage,decimal-leading-zero) "  "; color:var(--blue); margin-right:6px }
+.technical-stages>li { padding:4px 0 13px; break-inside:avoid }
+.technical-stages>li+li { border-top:1px solid var(--line) }
+.stories .technical-tradeoff { color:var(--muted) }
 .technical-cites { display:grid; gap:3px; margin-top:7px }
 .technical-cites small { margin-left:6px; font-variant-numeric:tabular-nums }
 .stories .winning-path { display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px;
@@ -120,6 +121,7 @@
 .technical-overview>.secondary { margin-top:10px }
 #technical-prompt { max-height:45vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
 #version-diff { scroll-margin-top:1rem }
+.story-return + #version-diff { scroll-margin-top:9rem }
 .solver-convergence { margin:20px 0 14px; padding:12px 16px; border:1px solid var(--line); border-radius:9px }
 .solver-convergence svg { display:block; width:100%; min-width:460px }
 .solver-convergence svg text { fill:var(--muted); font:12px var(--mono) }

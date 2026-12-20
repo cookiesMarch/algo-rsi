@@ -132,7 +132,7 @@ def test_circle_header_stays_on_best_while_details_and_download_follow_selection
         import assert from 'node:assert/strict'
         import {exploration,datasetHighlights,datasetResults,versionSolution} from './web/exploration.js'
         import {outcome} from './web/project-views.js'
-        import {projectExamples} from './web/gallery.js'
+        import {sourcesList} from './web/project-views.js'
 
         const bks=2.635983084919
         const evaluation=(x,radiusSum,score=100*(bks-radiusSum)/bks)=>({
@@ -221,8 +221,7 @@ def test_circle_header_stays_on_best_while_details_and_download_follow_selection
         const index={sources:[
           {id:'vrptw',demo:true,title:'VRPTW'},{id:'circle',demo:true,title:'圆形装填'}
         ]}
-        const gallery=projectExamples(index)
-        assert.ok(gallery.indexOf('source=circle')<gallery.indexOf('source=vrptw'))
+        assert.doesNotMatch(sourcesList(index.sources),/circle|vrptw/)
         """,
         text=True,
         check=True,
@@ -279,7 +278,7 @@ def test_business_objective_and_method_story_follow_measured_ancestry():
         assert.match(root.innerHTML,/P03 · 00:08 · 半径总和 2.750000/)
         assert.match(evolution(record,rows,rows[3]),/进化树，半径总和越高越好/)
         assert.match(programList(record,rows,rows[3]),/2.750000/)
-        const report=r=>exploration(r,rows,rows[3],'','结果').split('class="method-story"')[1].split('<details>')[0]
+        const report=r=>exploration(r,rows,rows[3],'','结果').split('class="method-story"')[1].split('data-panel="tree"')[0]
         const text=report(record)
         assert.match(text,/P00[\s\S]+P02[\s\S]+P03/)
         assert.match(text,/1.900000 → 2.750000/)

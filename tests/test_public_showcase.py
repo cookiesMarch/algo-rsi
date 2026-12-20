@@ -53,7 +53,6 @@ def test_public_versions_are_read_only_and_only_contain_algorithm_code(app, key)
     assert record["showcase"] and record["showcaseVersion"] == 1
     assert not record.get("technicalOverview", {}).get("canGenerate")
     for path, body in [
-        ("inspect", {"reuse": key}),
         ("verify", {"id": key}),
         ("verify", {"id": key, "scope": "savedOutputs"}),
         ("overview-preview", {"id": key}),
@@ -177,3 +176,63 @@ def test_replaced_public_assets_do_not_become_downloads(app, tmp_path, monkeypat
     with pytest.raises(Problem) as caught:
         app.read("/api/projects/run", {"id": [CIRCLE]})
     assert caught.value.status == 409
+
+
+@pytest.mark.parametrize("key, limit", [(CIRCLE, 60), (DELIVERY, 40)])
+def test_public_starter_uses_only_reviewed_p00_and_new_draft(app, key, limit):
+    record = app.read("/api/projects/run", {"id": [key]})
+    p00 = app.read("/api/projects/version", {"id": [key], "pick": ["P00"]})
+    draft = app.write("/api/projects/inspect", {"reuse": key})
+    assert draft["reused"] and draft["reuse"]["limit"] == limit
+    assert draft["reuse"]["strategy"] == record["strategy"]
+    assert draft["config"]["targets"] == record["config"]["targets"]
+    assert all(draft["files"][k] == v for k, v in p00["sources"].items())
+    assert not set(draft["files"]) & {"judge.py", "test.json", "dev.json"}
+    assert not draft.keys() & {
+        "events",
+        "baseline",
+        "testReport",
+        "receipt",
+        "selftest",
+    }
+    assert app.projects.pending is None
+    assert (
+        app.write("/api/projects/inspect", {"reuse": key})["snapshot"]
+        != draft["snapshot"]
+    )
+    assert app.read("/api/projects/run", {"id": [key]}) == record
+
+
+def test_pinning_completed_project_checks_original_and_is_local(tmp_path):
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    source = history.BUNDLED / "32a8ed3cee64408787c85da44c5f2b09"
+    local = app.projects.root / source.name
+    shutil.copytree(source, local)
+    record = history.load(local)
+    key = "project:" + source.name
+
+    def update(action):
+        return app.write("/api/catalog", {"key": key, "action": action})
+
+    for status in ("running", "stopped", "failed", "blocked", "interrupted"):
+        history.store(local, record | {"status": status})
+        with pytest.raises(Problem, match="已完成"):
+            update("feature")
+    history.store(local, record)
+    assert update("feature") == {"ok": True}
+    app.close()
+    app = Workspace(tmp_path / "repo", tmp_path / "data", None)
+    assert app.read("/api/projects/state", {})["catalog"][key]["featured"]
+    update("unfeature")
+    assert not app.read("/api/custom/state", {})["catalog"][key]["featured"]
+    assert history.load(local) == record
+    update("delete")
+    with pytest.raises(Problem, match="已完成"):
+        update("feature")
+    update("restore")
+    (local / "P00.json").unlink()
+    with pytest.raises(Problem, match="已完成"):
+        update("feature")
+    rows = app.read("/api/projects/state", {})["records"]
+    assert not next(r for r in rows if r["id"] == source.name)["canFeature"]
+    app.close()

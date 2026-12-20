@@ -30,7 +30,7 @@ def test_technical_path_only_measures_against_the_actual_parent():
         assert.deepEqual([...path.matchAll(/data-pick="(.*?)"/g)].map(m=>m[1]),['P00','P01','P02'])
         assert.match(html,/P01 → P02 · 查看 Diff/)
         assert.doesNotMatch(html,/P00 → P03 · 查看 Diff|改善 4|主分 10 → 14/)
-        assert.match(html,/1 次未计分/)
+        assert.doesNotMatch(html,/未计分|其他探索/)
         """
     )
 
@@ -96,13 +96,15 @@ def test_local_overview_keeps_decisive_steps_on_best_path_and_respects_ai_cards(
             stages:['v1','v3','v4','v6'].map(id=>({title:'算法实现调整',versions:[id]}))}
           const view=status=>technicalOverview({best:'v6',config:{direction},
             technicalOverview:{status,report}},rows,'评分').split('沿途实测')[0]
-          const picks=html=>[...html.matchAll(/data-pick="(.*?)" data-technical-diff/g)].map(m=>m[1])
+          const picks=html=>[...html.split('class="technical-stages"')[1].matchAll(/data-pick="(.*?)" data-technical-diff/g)].map(m=>m[1])
           const html=view('local')
-          assert.deepEqual(picks(html),['v1','v2','v5','v6'])
+          assert.deepEqual(picks(html),['v1','v2','v3','v4','v5','v6'])
+          assert.equal(html.match(/<li>/g).length,4)
           assert.match(html,/退化 12/)
           assert.match(html,/v1 → v2 · 查看 Diff.*改善 18/)
-          assert.match(html,/<h3>[^<]*试验 2<\/h3>/)
-          assert.match(html,/假设.*预期 &lt;更快&gt;/)
+          assert.match(html,/<h3>试验 2<\/h3>/)
+          assert.match(html,/预期 · &lt;更快&gt;。/)
+          assert.doesNotMatch(html,/提案假设 · /)
           assert.match(html,/src.py:change2/)
           assert.doesNotMatch(html,/算法实现调整|<更快>|sibling/)
           assert.deepEqual(picks(view('ready')),['v1','v3','v4','v6'])
@@ -131,13 +133,14 @@ def test_overview_and_version_list_share_raw_objective_and_parent_change():
         const record={id:'same',best:'P02',status:'stopped',config:{direction:'min'},
           displayObjective:{metric:'quality',label:'质量',direction:'max'}}
         const overview=exploration(record,rows,rows[3],'树','最终结果')
-        const story=overview.split('<div data-panel="overview">')[1].split('<details><summary>研究记忆')[0]
+        const story=overview.split('<div data-panel="overview">')[1].split('data-panel="tree"')[0]
         assert.match(story,/质量 2 → 3（\+50\.00%）/)
         assert.match(story,/质量 1 → 3[\s\S]*改善 2/)
         assert.match(story,/质量 2 → 1[\s\S]*退化 1/)
         assert.match(story,/id="story-P02"[\s\S]*data-story-step="P02"/)
         assert.match(story,/<code>rate<\/code> 从 1 调至 2/)
-        assert.doesNotMatch(story,/旁支想法|质量 80 → 70|待验证机制/)
+        assert.match(story,/待验证机制/)
+        assert.doesNotMatch(story,/旁支想法|质量 80 → 70|改动摘录|其他探索与失败/)
         assert.doesNotMatch(overview,/id="curve" open/)
         const list=programList(record,rows,rows[3])
         const row=(id)=>list.match(new RegExp(`data-row="${id}".+?</tr>`, "s"))[0]

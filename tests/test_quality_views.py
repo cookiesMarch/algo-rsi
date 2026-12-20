@@ -114,10 +114,9 @@ def test_quality_search_authorization_and_actual_lineage():
         assert.match(grant,/质量搜索 · 含新最佳跟进/)
         assert.match(grant,/最多 4 份参考版本的授权选区改动/)
         assert.match(grant,/独立测试集、原始评测反馈及未授权代码留在本机/)
-        assert.match(grant,/首轮发送预览/)
+        assert.doesNotMatch(grant,/首轮发送预览/)
         assert.doesNotMatch(grant,/<first request>|评测反馈前 240 字/)
-        assert.equal(grant.split('&lt;first request&gt;').length,2)
-        assert.match(planPage(plan),/<details class="launch-preview">[\s\S]*首轮发送预览[\s\S]*&lt;first request&gt;/)
+        assert.doesNotMatch(planPage(plan)+grant,/首轮发送预览|first request/)
         for (const [searchMode,label] of [['native','OpenEvolve 原生采样'],['adaptive','自适应搜索']]) {
           const qualityContext=searchMode==='adaptive'
             ?{version:3,referenceLimit:4,referenceFormat:'mechanisms'}:plan.qualityContext
@@ -147,7 +146,7 @@ def test_quality_search_authorization_and_actual_lineage():
           }
           const confirmationHtml=confirmation(selected)
           assert.ok(confirmationHtml.includes(label))
-          assert.match(confirmationHtml,/首轮发送预览/)
+          assert.doesNotMatch(confirmationHtml,/首轮发送预览|first request/)
           assert.doesNotMatch(confirmationHtml,/含新最佳跟进/)
         }
         assert.match(planPage({...plan,qualityContext:null}),/data-act="start" disabled/)

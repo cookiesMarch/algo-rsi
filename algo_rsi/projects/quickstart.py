@@ -115,6 +115,22 @@ def _ordinary_budget(raw):
     return settings
 
 
+def published(name):
+    """Only the pinned starter and budget may back a public replay."""
+    for target, _, _, snapshots, budget_digest in _PACKAGES:
+        if name == target:
+            root = Path(__file__).resolve().parents[2] / "examples" / "quickstart"
+            files = scope.directory(root / target)
+            raw = files.pop(BUDGET_FILE)
+            scope.check(
+                digest(files) in snapshots
+                and sha256(raw.encode()).hexdigest() == budget_digest,
+                "公开项目材料已变化，请恢复仓库中的原始目录",
+            )
+            return files, _ordinary_budget(raw)
+    raise ValueError("未登记的公开项目")
+
+
 def regenerate(examples: Path):
     """Rebuild the two folders from their verified source projects and budgets."""
     for target, source, budget, snapshots, budget_digest in _PACKAGES:

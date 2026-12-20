@@ -37,8 +37,8 @@ def test_adaptive_consent_describes_scope_without_expanding_legacy_consent():
         })
         for (const text of ['独立设计可重写授权范围内的算法','接口、资源和硬约束',
           '只引用本实验既往获准的开发集评测、重复和失败摘要',
-          '固定评测器、原始数据、独立测试集、原始评测反馈及未授权代码留在本机',
-          '&lt;frozen request&gt;']) assert.ok(adaptive.includes(text),text)
+          '固定评测器、原始数据、独立测试集、原始评测反馈及未授权代码留在本机']) assert.ok(adaptive.includes(text),text)
+        assert.doesNotMatch(adaptive,/frozen request/)
         assert.doesNotMatch(confirmation(plan),/独立设计|搜索记忆/)
         assert.doesNotMatch(confirmation({...plan,strategy:{...strategy,searchMode:'native'}}),
           /独立设计|搜索记忆/)
@@ -68,11 +68,11 @@ def test_phased_search_discloses_budget_and_only_displays_recorded_decisions():
             selected:'P01',events:[{id:'P01',parent:'P00',phase:'finished',verdict:'promoted',
               explorationType:'independent',phaseDecision,evaluation:{valid:true,score:40}}]}
           const rows=versions(record)
-          return outcome(record,rows,rows[1]).split('class="version-inspector"')[1].split('</details>')[0]
+          return outcome(record,rows,rows[1]).split('class="research-detail"')[1].split('</details>')[0]
         }
         const decision={phase:'breakthrough',task:'independent',remaining:3,
           reason:'stall',weights:[15,30,20,35]}
-        assert.match(inspect(plan,decision),/突破停滞.*近期未见明显改善.*预计剩余 3 次请求（含本轮）.*独立设计/s)
+        assert.match(inspect(plan,decision),/独立设计.*突破停滞.*近期未见明显改善.*预计剩余 3 次请求（含本轮）/s)
         for (const html of [inspect(old,decision),inspect(plan,null),
           inspect(plan,{...decision,phase:'<unknown>'})]) {
           assert.doesNotMatch(html,/突破停滞|预计剩余|<unknown>/)

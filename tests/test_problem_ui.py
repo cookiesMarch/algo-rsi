@@ -30,7 +30,7 @@ def test_business_projection_and_original_definition_are_both_readable():
         assert.doesNotMatch(page,/<script>/)
         const auth=confirmation({...record,promptPreview:'actual prompt with raw score'})
         assert.match(auth,/业务目标/)
-        assert.match(auth,/首轮发送预览[\s\S]*actual prompt with raw score/)
+        assert.doesNotMatch(auth,/首轮发送预览|actual prompt with raw score/)
         assert.match(auth,/原始项目定义[\s\S]*original constraints/)
         assert.equal(JSON.stringify(record),saved)
         const draft={...business,title:'新草稿',soft:'准时优先'}

@@ -57,13 +57,14 @@ const check=(html,texts)=>{
 def test_registered_scope_and_preview_are_visible_before_authorizing():
     render(r"""
     const authorization=confirmation(base)
-    check(authorization,['可进化','只读','受保护','interfaces.py','&lt;preview&gt;','operators.py',
+    check(authorization,['可进化','只读','受保护','interfaces.py','operators.py',
       '原始数据','独立测试集','评测器','可信基线的算子汇总','平台复核的候选求解时间',
       '候选算法自报的运行统计仅在本地展示'])
-    assert.equal(authorization.split('&lt;preview&gt;').length,2)
+    assert.doesNotMatch(authorization,/&lt;preview&gt;/)
     const page=planPage(base)
-    check(page,['查看发送内容','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
-    assert.match(page,/首轮发送预览[\s\S]*&lt;preview&gt;[\s\S]*&lt;contract&gt;/)
+    check(page,['查看发送范围','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
+    assert.doesNotMatch(page,/首轮发送预览|&lt;preview&gt;/)
+    assert.match(page,/&lt;contract&gt;/)
     check(confirmation({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
     check(confirmation({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
     const rows=versions(record)
@@ -73,7 +74,7 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
     assert.match(old,/实验 C/)
     assert.doesNotMatch(old,/只验证时间窗变化/)
     const missing=planPage({...base,promptPreview:null})
-    assert.match(missing,/缺少首轮发送预览/)
+    assert.match(missing,/首轮请求校验失败/)
     assert.match(missing,/data-act="start" disabled/)
     """)
 
@@ -108,9 +109,12 @@ def test_overview_distinguishes_task_parent_reference_measurement_and_verificati
       sources:{'operators.py':'return 2'},diff:'-one\n+two'})
     check(html,['AI 概述','进化过程','最终结果','data-panel="results"','class="version-inspector"',
       'data-pick="P00"','data-pick="P01"','直接父代','跨岛','&lt;focus&gt;','&lt;iterate&gt;',
-      'L4','静态','前半程','跨岛参考 1 次','有效跨文件修改 1 次','查看本版路线','0%','60%','&lt;rewrite&gt;','&lt;exact prompt&gt;',
-      '静态','搜索流程','重复','车次超限 &lt;guard&gt;','退化','独立复评未通过','保留基线',
+      'L4','静态','前半程','技术详情 · P02','是否采纳请核对代码差异','查看本版路线','0%','60%','&lt;rewrite&gt;','&lt;exact prompt&gt;',
+      '静态','搜索流程','独立复评未通过','保留基线',
       'operators.py','return 2','-one','+two'])
+    assert.equal(html.split('&lt;exact prompt&gt;').length,2)
+    const invalid=outcome(record,rows,rows[4],null)
+    check(invalid,['车次超限 &lt;guard&gt;','未入选'])
     const pending={...base,id:'pending',status:'running',best:'P00',events:[]}
     const only=versions(pending)
     const empty=outcome(pending,only,only[0],null)
@@ -122,7 +126,7 @@ def test_overview_distinguishes_task_parent_reference_measurement_and_verificati
     """)
 
 
-def test_overview_groups_observations_by_actual_component():
+def test_overview_focuses_on_winning_path_without_unrelated_components():
     render(r"""
     const best=record.events[1]
     const repeat={...best,id:'P05',parent:'P02',verdict:'rejected',
@@ -131,10 +135,9 @@ def test_overview_groups_observations_by_actual_component():
       changedComponents:[],changedFiles:['policy.py'],explorationType:'parameter'}
     const run={...record,events:[...record.events,repeat,fallback]}
     const html=researchOverview(run,versions(run))
-    check(html,['开发最佳的算法演进</h2>','算法改动','&lt;iterate&gt;</b><small> · 2 个可比较版本',
-      'policy.py</b><small> · 1 个可比较版本','data-pick="P02"','总距离 10 → 8',
-      '缩短 2','提案任务统计','<td>搜索流程</td><td>1 / 1</td>',
-      '整个版本相对父代的实测变化'])
+    check(html,['开发最佳的算法演进</h2>','&lt;iterate&gt;','data-pick="P02"','总距离 10 → 8',
+      '改善 2','P00 → P02 · 查看 Diff'])
+    assert.doesNotMatch(html,/P05|P06|提案任务统计|policy.py|退化与淘汰/)
     assert.doesNotMatch(html,/最佳分支 · 搜索流程|<b>算子改写<\/b>|<b>搜索流程<\/b>/)
     """)
 
@@ -169,14 +172,14 @@ def test_terminal_technical_overview_keeps_results_local_and_links_exact_parent_
     const run={...record,mode:'codex',technicalOverview:{status:'local',report,canGenerate:true}}
     const rows=versions(run)
     const html=outcome(run,rows,rows[2],{diff:'-one\n+two'})
-    check(html,['&lt;技术主题&gt;','结构化技术摘要','原始瓶颈','具体机制','技术取舍','配对复测',
+    check(html,['&lt;技术主题&gt;','结构化技术摘要','原始瓶颈','具体机制','技术取舍',
       'data-pick="P02" data-technical-diff','P00 → P02 · 查看 Diff','id="version-diff"',
       '本地事实概述','data-act="overview-preview"','独立复评未通过','保留基线 P00',
-      '+20.00%','−3.03%','+23.03 个百分点','其他探索、失败与生成依据',
+      '+20.00%','−3.03%','+23.03 个百分点',
       '车次 2 → 2 ·','1/1 例距离缩短且未增车','0/1 例距离缩短且未增车'])
     assert.ok(html.indexOf('保留基线 P00')<html.indexOf('具体机制'))
     assert.equal((html.match(/保留基线 P00/g)||[]).length,1)
-    assert.match(html,/<details class="stage-rationale"><summary>瓶颈与取舍/)
+    assert.doesNotMatch(html,/其他探索|下一步验证|配对复测/)
     assert.match(html,/<details class="measured-path"><summary>沿途实测与求解收敛/)
     assert.match(html,/<details class="gh-profile"><summary>内部迭代 · 算法自报/)
     assert.doesNotMatch(html,/<th>内部迭代|<details[^>]*gh-profile[^>]*open/)
@@ -194,9 +197,8 @@ def test_terminal_technical_overview_keeps_results_local_and_links_exact_parent_
     assert.doesNotMatch(outcome(noHoldout,rows,rows[2]),/同规模时间窗变化/)
     const alternate={...run,events:[...run.events,{...run.events[0],id:'P05',
       evaluation:evaluation(9),hypothesis:'另一方向的最优程序'}]}
-    const branches=outcome(alternate,versions(alternate),rows[2]).match(/class="technical-branches">[\s\S]+?<\/div>/)[0]
-    check(branches,['有效旁支','data-pick="P05"','另一方向的最优程序','配送总距离 9'])
-    assert.doesNotMatch(branches,/data-pick="P01"|data-pick="P02"/)
+    const story=outcome(alternate,versions(alternate),rows[2]).split('data-panel="overview"')[1].split('data-panel="tree"')[0]
+    assert.doesNotMatch(story,/P05|另一方向的最优程序|有效旁支/)
     for(const [status,expected] of [['ready','AI 技术总结'],['pending','生成中'],['failed','未完成']]) {
       const terminal={...run,technicalOverview:{status,report,canGenerate:false}}
       const view=outcome(terminal,rows,rows[2])

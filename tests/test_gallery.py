@@ -14,7 +14,7 @@ def test_showcase_and_existing_links():
         input=r"""
         import assert from 'node:assert/strict'
         import {header,historyList} from './web/workbench.js'
-        import {examples,replayFor,sourcesList} from './web/project-views.js'
+        import {replayFor,sourcesList} from './web/project-views.js'
         const bar={querySelector:()=>({}),querySelectorAll:()=>[]}
         globalThis.document={querySelector:key=>key==='#bar'?bar:null}
         globalThis.location={pathname:'/examples'}
@@ -46,18 +46,37 @@ def test_showcase_and_existing_links():
         assert.equal(replayFor({records:[{...replay,id:'other'}]},forecast),null)
         assert.match(sourcesList(sources),/本地/)
         assert.doesNotMatch(sourcesList(sources),/示例|圆形|GH400/)
-        const page=examples(index)
-        assert.match(page,/真实 Codex · 10 轮 · 开发集 158 → 140 · 独立测试集 170 → 144/)
-        assert.match(page,/预设提案/)
-        assert.match(page,/仅 NumPy/)
-        assert.ok(page.includes('/projects?source=vrptw'))
-        assert.ok(page.includes('/projects?run='+saved.id))
-        assert.equal(page.match(/查看实验/g).length,4)
-        assert.doesNotMatch(page,/查看离线回放|查看真实回放|旧版示例|本地/)
+        const {readFileSync}=await import('node:fs')
+        const page=readFileSync('web/projects.html','utf8')
+        assert.doesNotMatch(page,/id="examples"|示例项目|example-row/)
+        assert.match(page,/id="folder"/)
+        const {featuredProjects}=await import('./web/gallery.js')
+        assert.equal(featuredProjects(index),'')
+        const featuredRun={...saved,canFeature:true,showcase:true}
+        const examplesFor=(change={},meta={})=>featuredProjects({records:[{...featuredRun,...change}],
+          catalog:{['project:'+saved.id]:meta}})
+        assert.match(examplesFor(),new RegExp('/projects[?]reuse='+saved.id))
+        assert.match(examplesFor(),new RegExp('/projects[?]run='+saved.id))
+        assert.equal(examplesFor({}, {featured:false}),'')
+        assert.match(examplesFor({showcase:false}),/基于此项目新建/)
+        assert.doesNotMatch(examplesFor({showcase:false}),/公开精简回放/)
+        assert.equal(examplesFor({showcase:false,featuredRank:null}),'')
+        assert.match(examplesFor({showcase:false},{featured:true,title:'<local>'}),/&lt;local&gt;/)
+        for(const status of ['running','stopped','blocked','failed'])
+          assert.equal(examplesFor({status},{featured:true}),'')
+        assert.equal(examplesFor({canFeature:false},{featured:true}),'')
+        assert.equal(examplesFor({},{removed:true,featured:true}),'')
         const registered={projects:[{id:'vrptw',title:'旧车辆路径'}],records:['demo','personal'],
           history:{demo:{runId:'ee2b14c40e544a08878181a7700909fb'},personal:{runId:'user-replay',scenario:'vrptw',mode:'codex'}}}
         const uploads={records:[],projectRecords:records}
         const visible=historyList(uploads,registered,{})
+        const sorted=historyList({records:[
+          {id:'old-run',goal:'A',createdAt:'2025-01-01T12:12:00Z'},
+          {id:'new-run',goal:'B',createdAt:'2026-01-01T11:11:00Z'}]},null,{})
+        assert.ok(sorted.indexOf('new-run')<sorted.indexOf('old-run'))
+        assert.doesNotMatch(visible+sorted,/<time|2025-01-01|2026-01-01/)
+        const hidden=Object.fromEntries(sources.filter(s=>s.demo).map(s=>['example:'+s.id,{removed:true,purged:true}]))
+        assert.equal(historyList({...uploads,catalog:hidden},registered,{}),visible)
         assert.ok(visible.indexOf(featured.id)<visible.indexOf('/projects?run=personal'))
         assert.ok(visible.includes('/projects?run=personal'))
         assert.ok(visible.includes('/examples?record=personal'))
@@ -68,18 +87,12 @@ def test_showcase_and_existing_links():
         assert.match(external,/examples\?record=demo/)
         assert.doesNotMatch(external,/data-manage="legacy:demo"/)
         const catalog={'example:circle':{title:'新名字<1>'},['project:'+saved.id]:{removed:true}}
-        const renamed=examples({...index,catalog})
-        assert.match(renamed,/新名字&lt;1&gt;/)
-        assert.doesNotMatch(renamed,new RegExp(saved.id))
         assert.doesNotMatch(historyList({...uploads,catalog},registered,{}),new RegExp('run='+saved.id))
         catalog['example:circle'].removed=true
-        assert.doesNotMatch(examples({...index,catalog}),/source=circle/)
-        assert.match(examples({...index,catalog}),/data-restore="example:circle"/)
-        assert.match(examples({...index,catalog}),/data-purge="example:circle"[^>]*>彻底删除/)
+        assert.doesNotMatch(historyList({...uploads,catalog},registered,{}),/example:circle|新名字/)
         assert.ok(historyList({...uploads,catalog},registered,{}).includes('data-purge="project:'+saved.id+'"'))
         catalog['example:circle'].purged=true
         catalog['project:'+saved.id].purged=true
-        assert.doesNotMatch(examples({...index,catalog}),/source=circle|新名字|已删除/)
         assert.doesNotMatch(historyList({...uploads,catalog},registered,{}),new RegExp(saved.id+'|已删除'))
         """,
         cwd=Path(__file__).resolve().parents[1],

@@ -13,7 +13,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   const badge=(label,tone='neutral')=>'<span class="badge '+tone+'">'+h(label)+'</span>'
   const verified=(passed,note,extra={})=>({
     passed,badge:badge(passed?'可行解':'不可行解',passed?'ok':'failed'),
-    detail:checkDetails({...extra,note},passed?'passed':'failed')
+    detail:checkDetails({...extra,note},passed?'passed':'failed',!baseline)
   })
   const host=record.developmentChecks?.[id]
   if (record.study) {
@@ -28,7 +28,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
     const failed=cases.filter(c=>c.valid===false)
     if (failed.length) {
       const note=failed.map(c=>c.name+' · '+c.feedback).join('；')
-      return {badge:badge('未通过校验 '+failed.length+' 例','failed'),detail:checkDetails({note},'failed')}
+      return verified(false,'未通过校验 '+failed.length+' 例。'+note)
     }
     if (count && count===expected && count===cases.length && evaluation.valid===true)
       return verified(true,'固定校验器逐例通过 · '+count+'/'+expected+'。检查解的观测时间、客户覆盖、车次、载重、时间窗与回仓。')
@@ -72,8 +72,16 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   if (record.config && known?.kind==='declared' && status==='passed' &&
       checked && artifact.passed && evaluation.valid===true && !evaluation.searchGuard) {
     const names=Array.isArray(artifact.checks)?artifact.checks.filter(v=>typeof v==='string'):[]
-    const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')+'以上为评测器报告，未单独复核。'
-    return {passed:true,badge:'',detail:checkDetails({note},'reported')}
+    const note='评测器检查通过。'+(names.length?names.join('、')+'。':'')+(baseline?'以上为评测器报告，未单独复核。':'')
+    return {passed:true,badge:'',detail:checkDetails({note},'reported',!baseline)}
+  }
+  if (!baseline) {
+    if (checked && !artifact.passed)
+      return {passed:false,badge:badge('评测器检查未通过','failed'),detail:''}
+    if (status==='waived') return {badge:'',detail:''}
+    const missing=status==='missing'||status==='failed'||known?.kind==='supplement'||
+      (status==='passed'&&!checked)
+    return {badge:missing?badge('缺少本版约束检查证据'):'',detail:''}
   }
   const label=status==='waived'?'无需检查 · 已确认':status==='missing'?'未配置检查 · 可行性未验证':'可行性未验证'
   const declared=proof?.kind==='declared'||(!baseline && record.config && checked)
@@ -87,7 +95,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
       (known && !['waived','missing'].includes(status)?' 检查覆盖待确认。':'')
   },['waived','missing'].includes(status)?status:'review')}
 }
-function checkDetails({rules=[],rows=[],note,kind},status) {
+function checkDetails({rules=[],rows=[],note,kind},status,inline=false) {
   const origin={inline:'评测器内置检查',supplement:'追加检查',generated:'用户规则',declared:'评测器自报'}
   const title=status==='passed' || status==='failed' ? origin[kind] :
     rows.some(row=>typeof row.passed==='boolean')?'部分执行记录':rules.length?'静态识别':''
@@ -108,13 +116,13 @@ function checkDetails({rules=[],rows=[],note,kind},status) {
     return '<li class="'+tone+'">第 '+h(row.index)+' 例 · '+label+
       (row.reason?' · '+h(row.reason):'')+'</li>'
   }).join('')
-  return '<details class="check-detail"'+(status==='failed'?' open':'')+'>'+
-    '<summary>可行性明细'+(title?' · '+title:'')+'</summary>'+
-    (note?'<p class="note">'+h(note)+'</p>':'')+
+  const body=(note?'<p class="note">'+h(note)+'</p>':'')+
     (evidence?'<ul>'+evidence+'</ul>':'')+
     (cases?'<ul class="check-cases" aria-label="逐例检查结果">'+cases+'</ul>':'')+
-    (guidance || partial?'<p class="note">'+h(guidance??'静态识别的规则仍待核对执行覆盖。')+'</p>':'')+
-    '</details>'
+    (!inline&&(guidance || partial)?'<p class="note">'+h(guidance??'静态识别的规则仍待核对执行覆盖。')+'</p>':'')
+  if (inline) return body
+  return '<details class="check-detail"'+(status==='failed'?' open':'')+'>'+
+    '<summary>可行性明细'+(title?' · '+title:'')+'</summary>'+body+'</details>'
 }
 
 function facts(rows) {
@@ -158,10 +166,11 @@ export function candidateCheck(record,row) {
   const check=feasibility(record,row.evaluation,false,row.id)
   const stopped=record.study && row.evaluation.artifacts?.stages?.at(-1)?.status
   const execution=stopped==='execution_error'?'执行失败，未入选':stopped==='guard'?'车次超限，未入选':stopped==='performance'?'性能筛退，未入选':
-    row.evaluation.valid===true?'开发评测已完成':
+    row.evaluation.valid===true?'':
     row.evaluation.feedback==='运行失败或结果无效'?'运行失败或结果无效':row.evaluation.valid===false?'开发评测无效':'开发评测状态未知'
-  return '<div class="candidate-check"><span class="badge neutral">'+execution+'</span>'+check.badge+check.detail+
-    (elapsed(b?.elapsed)?'<small>解首次出现于 '+h(elapsed(b.elapsed))+'</small>':'')+'</div>'
+  const content=(execution?'<span class="badge neutral">'+execution+'</span>':'')+check.badge+check.detail+
+    (elapsed(b?.elapsed)?'<small>解首次出现于 '+h(elapsed(b.elapsed))+'</small>':'')
+  return content?'<div class="candidate-check">'+content+'</div>':''
 }
 
 export function baselineReport(record,open=false,detail='',solution='',live=null) {
@@ -290,11 +299,6 @@ function missingProposalPreview(plan) {
   return plan.study?.algorithmMode==='full' && !plan.promptPreview
 }
 
-function proposalSendPreview(plan) {
-  return missingProposalPreview(plan)?'<p class="warn">缺少首轮发送预览，请重新预检。</p>' :
-    plan.promptPreview?details('首轮发送预览',plan.promptPreview):''
-}
-
 function qualityPreview(plan) {
   if (!qualityEnabled(plan)) return ''
   const count=plan.qualityContext?.referenceLimit
@@ -328,7 +332,7 @@ function scopePreview(plan) {
     ['只读接口',interfaces.join('、')],
     ['受保护 · 不发送','固定入口、计时器、评测器、原始数据、独立测试集和路线']
   ])+`<p>后续提案还可使用父代和参考版本、历史改动与假设、开发集逐例车次与距离、平台复核的候选求解时间和收敛轨迹、可信基线的算子汇总及失败原因。候选算法自报的运行统计仅在本地展示。</p>
-    ${qualityPreview(plan)}${proposalSendPreview(plan)}
+    ${qualityPreview(plan)}
     ${selection(plan)}${proposalPreview(plan)}`
 }
 
@@ -381,8 +385,7 @@ function concurrency(plan) {
   return `<p>最多 2 份提案并行，先完成先入库。${solve}已发请求均计次。</p>`
 }
 
-export function launchIssue(plan,busy=false) {
-  if (busy) return '已有实验运行中'
+export function launchIssue(plan) {
   if (plan.selftestGate?.status==='restricted') return '旧版仅支持本地预检'
   if (plan.selftestGate?.blocked) return '自测通过后才能启动'
   if (!plan.baseline?.valid || !Number.isFinite(plan.baseline.score)) return '请先通过基线评测'
@@ -392,7 +395,7 @@ export function launchIssue(plan,busy=false) {
       (plan.study && b.artifacts?.instances?.some(c=>c.valid===false)))
     return '基线未通过业务约束检查，请查看评测详情。'
   if (missingProposalPreview(plan) || typeof plan.promptPreview!=='string' || !plan.promptPreview.trim())
-    return '缺少首轮发送预览，请重新预检。'
+    return '首轮请求校验失败，请重新预检。'
   if (!Object.keys(plan.preview??{}).length ||
       plan.config.targets?.some(key=>typeof plan.preview[key]!=='string')) return '可改代码预览不完整，请重新预检。'
   if (!plan.ticket || !plan.token || !['codex','qoder'].includes(plan.provider) ||
@@ -409,10 +412,9 @@ function launchPreview(plan) {
   const feedback=plan.study?.algorithmMode==='full'?
     '可包含匿名分例指标、约束余量、求解耗时、收敛轨迹与失败原因。':
     '可包含开发分、约束余量、求解耗时和失败原因。'
-  return `<details class="launch-preview"><summary>查看发送内容</summary>
+  return `<details class="launch-preview"><summary>查看发送范围</summary>
       <p><b>${h(provider)}</b> · 搜索上限 ${h(duration)} · 最多请求 ${h(plan.limit??'—')} 次（失败计次）</p>
       <p>请确认代码和反馈不含敏感信息。后续请求可引用本次实验的授权改动、假设和评测摘要${Number.isInteger(references)?'，每次最多参考 '+references+' 个版本':''}。${feedback}</p>
-      ${plan.promptPreview?`<h3>首轮发送预览</h3><pre>${h(plan.promptPreview)}</pre>`:''}
       <h3>可修改代码</h3>${selection(plan)}
       ${proposalPreview(plan)}
     </details>`
@@ -431,14 +433,15 @@ export function prepared(plan,busy,detail='',solution='') {
       <button type="button" class="primary" data-act="confirm" ${busy||blocked?'disabled':''}>${busy?'已有实验运行中':'核对并启动进化'}</button>
     </section>
   </section>`
-  const issue=launchIssue(plan,busy)
+  const issue=launchIssue(plan)
   const details=(blocked?'':selftestSummary(plan))+businessGuards(config,plan)+launchPreview(plan)
   return `<section class="plan-page">
     ${baselineReport(plan,true,detail,solution,{issue,details})}
     ${config.test && plan.holdoutReuse?.count?holdoutReuse(plan):''}${warning}
     ${blocked?selftestSummary(plan):''}
-    ${issue?`<p role="alert" class="warn">${h(issue)}${busy?'':' 请返回「实验定义」核对并修正。'}</p>`:''}
-    <div class="plan-start"><button type="button" class="primary" data-act="start"${issue?' disabled':''}>开始进化</button></div>
+    ${issue?`<p role="alert" class="warn">${h(issue)} 请返回「实验定义」核对并修正。</p>`:
+      `<p role="status" data-launch-busy class="warn"${busy?'':' hidden'}>已有实验运行中，结束后可开始进化。</p>`}
+    <div class="plan-start"><button type="button" class="primary" data-act="start"${issue||busy?' disabled':''}>开始进化</button></div>
   </section>`
 }
 
@@ -461,6 +464,6 @@ export function confirmation(plan) {
     ${plan.datasetSha256?details('开发集 SHA-256',plan.datasetSha256):''}
     <h2>发送给 ${provider}</h2><p>${h(view.goal)}</p>
     ${view.constraints || view.soft || plan.business?definitionSummary(plan):`<p>${h(view.description)}</p>`}
-    ${full?scopePreview(plan):`<p>${scope}</p>${studyFeedback(plan)}${qualityPreview(plan)}${proposalSendPreview(plan)}${selection(plan)}${proposalPreview(plan)}`}
+    ${full?scopePreview(plan):`<p>${scope}</p>${studyFeedback(plan)}${qualityPreview(plan)}${selection(plan)}${proposalPreview(plan)}`}
     <p class="warn">${protectedData}请确认源码和反馈不含敏感信息。</p>`
 }

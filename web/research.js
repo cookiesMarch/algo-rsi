@@ -15,7 +15,6 @@ const valid=row=>score(row)!=null
 const percentage=x=>Number.isFinite(x)?+(x*100).toFixed(1)+'%':'—'
 const show=x=>Number.isFinite(x)?x.toLocaleString('zh-CN',{maximumFractionDigits:3}):'—'
 const cite=id=>`<button type="button" class="cite" data-pick="${h(id)}">${h(id)}</button>`
-const citations=rows=>rows.map(r=>cite(r.id)).join('、')
 const title=row=>h(tasks[row.explorationType]??row.explorationType??'')
 const components=row=>[...new Set(row.changedComponents?.length?row.changedComponents:row.changedFiles??[])]
 const references=row=>(row.references??row.referenceIds?.map(id=>({id}))??[]).filter(r=>!r.promptWithheld)
@@ -53,142 +52,27 @@ export function versionStory(record,row,parent,objective=displayObjective(record
     display:delta==null?'':`${h(objective.label)} ${h(objective.fmt(before))} → ${h(objective.fmt(after))}`}
 }
 
-const hypothesis=(record,row)=>row.hypothesis?
-  `<p><b>${record.mode==='offline'?'受控提案':'模型假设'}</b>　${h(row.hypothesis)}</p>`:''
+const hypothesis=(record,row)=>concept(row)?
+  `<p><b>${record.mode==='offline'?'受控提案':'模型假设'}</b>　${h(concept(row))}</p>`:''
 
 export function researchJournal(rows) {
   return rows.filter(({research})=>research?.claim)
     .map(({id,parent,research})=>({id,parent,research}))
 }
 
-export function researchMemory(record,rows,objective) {
-  const journal=researchJournal(rows)
-  if (!journal.length) return ''
-  const index=new Map(rows.map(row=>[row.id,row]))
-  const best=journal.find(({id})=>id===record.best)
-  const recent=journal.findLast(({research})=>research.observation?.valid===true)
-  const unscored=journal.filter(({id,research})=>index.get(id).phase==='finished'&&
-    research.observation&&research.observation.valid!==true)
-  const failure=unscored.findLast(({research})=>research.observation.valid===false)??unscored.at(-1)
-  const evidence=(entry,label)=>{
-    if (!entry) return ''
-    const row=index.get(entry.id)
-    const {claim,observation}=entry.research
-    const parent=index.get(row.parent)
-    const before=objective.read(parent), after=objective.read(row)
-    const scoreText=observation?.valid===true && after!=null?
-      `${h(objective.label)} ${before==null?'':h(objective.fmt(before))+' → '}${h(objective.fmt(after))}`:''
-    const reason=row.evaluation?.artifacts?.stages?.at(-1)?.reason||row.reason||row.evaluation?.feedback
-    const measured=scoreText||(observation?.valid===true?'评测有效':
-      observation?.verdict==='duplicate'?'重复提案':row.phase==='finished'?'未计分':'待评测')
-    const version=row.hasVersion===false?cite(row.id):
-      `<button type="button" class="cite" data-pick="${h(row.id)}" data-technical-diff>${h(row.id)} · Diff</button>`
-    return `<section class="research-memory-entry">
-      <h3>${label}</h3>
-      <p>${parent?cite(parent.id)+' → ':''}${version} · ${measured}${reason&&!scoreText?' · '+h(reason):''}</p>
-      ${claim.mechanism?`<p><b>提案机制</b> ${h(claim.mechanism)}</p>`:''}
-      <details><summary>假设与预期</summary>
-        ${claim.observation?`<p><b>模型观察</b> ${h(claim.observation)}</p>`:''}
-        ${hypothesis(record,row)}
-        ${claim.expected?`<p><b>预期</b> ${h(claim.expected)}</p>`:''}
-      </details>
-    </section>`
-  }
-  const next=record.status==='running'||record.technicalOverview?.report?'':best?
-    '在相同预算和约束下配对复测基线与开发最佳，再单独对照提案机制。':
-    failure?'沿失败版本与直接父代复查评测原因，在同等条件下确认是否重现。':''
-  return `<div class="stories direction-story">
-    <small>研究记忆保存提案的机制和预期。实测来自整个版本，单项贡献待验证。</small>
-    ${evidence(best??recent,best?'开发最佳':'最近一次有效尝试')}
-    ${evidence(failure,'最近一次未计分')}
-    ${(!best&&!recent&&!failure)?evidence(journal.at(-1),'最近一次提案'):''}
-    ${next?`<p><b>下一步验证</b> ${next}</p>`:''}
-  </div>`
-}
-
 export function researchOverview(record,rows) {
   const index=new Map(rows.map(row=>[row.id,row]))
-  const completed=rows.filter(row=>row.phase==='finished')
-  const winner=index.get(record.best)??rows[0]
-  const duplicates=completed.filter(row=>row.verdict==='duplicate')
-  const live=record.status==='running'
-  const structural=completed.filter(row=>valid(row)&&['L3','L4'].includes(row.changeLevel))
-  const spanning=completed.filter(row=>valid(row)&&row.changedFiles?.length>1)
-  const cross=completed.filter(row=>references(row).some(ref=>ref.role==='crossIsland'))
-  const objective=displayObjective(record)
-  const delta=row=>resultChange(objective.read(index.get(row.parent)),objective.read(row),objective.direction)
-  const observation=row=>{
-    const parent=index.get(row.parent)
-    const fact=versionStory(record,row,parent,objective)
-    if (fact.delta==null) return ''
-    const difference=record.study?.objective==='totalDistance'?
-      fact.difference.replace('改善','缩短').replace('退化','增加'):fact.difference
-    return `<p>${cite(parent.id)} → ${cite(row.id)}　${fact.display}
-      <strong class="${fact.delta>0?'ok':fact.delta<0?'warn':''}">${difference}</strong></p>`
-  }
-  const byComponent=new Map(), tasksUsed=new Map()
-  for (const row of completed) {
-    if (row.explorationType) {
-      const counts=tasksUsed.get(row.explorationType)??{valid:0,total:0}
-      counts.total++
-      if (valid(row)) counts.valid++
-      tasksUsed.set(row.explorationType,counts)
-    }
-    if (delta(row)==null) continue
-    for (const component of components(row)) {
-      const group=byComponent.get(component)??[]
-      group.push(row)
-      byComponent.set(component,group)
-    }
-  }
-  const componentGroups=[...byComponent].map(([name,group])=>({
-    name, count:group.length, sample:group.reduce((best,row)=>delta(row)>delta(best)?row:best),
-  })).sort((a,b)=>delta(b.sample)-delta(a.sample))
-  const evidence=(name,items)=>name+' '+items.length+' 次'+(items.length?'（如 '+cite(items[0].id)+'）':'')
-  const tasksTable=[...tasksUsed].map(([type,counts])=>
-    `<tr><td>${title({explorationType:type})}</td><td>${counts.valid} / ${counts.total}</td></tr>`
-  ).join('')
-  const regression=completed.filter(row=>delta(row)<0).sort((a,b)=>delta(a)-delta(b))[0]
-  const failures=completed.filter(row=>!valid(row)&&row.verdict!=='duplicate')
-  const groups=new Map()
-  for (const row of failures) {
-    const key=row.evaluation?.artifacts?.stages?.at(-1)?.status??row.verdict
-    if (!groups.has(key)) groups.set(key,[])
-    groups.get(key).push(row)
-  }
-  const failed=[...groups.values()].map(group=>{
-    const sample=group[0]
-    const reason=sample.evaluation?.artifacts?.stages?.at(-1)?.reason||sample.reason||'未获得有效分数'
-    return `<p>${group.length} 次 · 首例 ${cite(sample.id)}　${h(reason)}</p>`
-  }).join('')
   const chain=[],seen=new Set()
+  const winner=index.get(record.best)??rows[0]
   for(let node=winner;node&&!seen.has(node.id);node=index.get(node.parent)) {
     chain.unshift(node)
     seen.add(node.id)
   }
-  const methods=methodOverview(record,chain,objective)
+  const objective=displayObjective(record)
+  const label=winner.parent?'获胜路径记录不完整':record.status==='running'?'等待开发改善':'开发集保留基线'
   return `<div class="stories research">
-    ${methods||`<section><h3>${live?'等待开发改善':'开发集保留基线'}</h3>
+    ${methodOverview(record,chain,objective)||`<section><h3>${label}</h3>
       <p>${cite(winner.id)} ${h(objective.fmt(objective.read(winner)))}</p></section>`}
-    ${componentGroups.length||tasksTable||regression||failed||duplicates.length?
-      '<details><summary>算法改动、搜索统计与淘汰记录</summary>':''}
-    ${componentGroups.length?`<section><h3>算法改动</h3>
-      <small>按 Diff 中的组件归纳。数值是整个版本相对父代的实测变化，同一版本可能同时改动多个组件。</small>
-      ${componentGroups.slice(0,6).map(({name,count,sample})=>`
-        <div><b>${h(name)}</b><small> · ${count} 个可比较版本</small>
-          ${hypothesis(record,sample)}${observation(sample)}</div>`).join('')}
-      ${componentGroups.length>6?`<small>按代表版本相对父代的表现展示前 6 个组件。完整改动见程序 Diff。</small>`:''}
-    </section>`:''}
-    ${tasksTable?`<section><h3>提案任务统计</h3>
-      <p>${evidence('跨岛参考',cross)} · ${evidence('有效跨文件修改',spanning)} · ${evidence('有效 L3 / L4 修改（静态推断）',structural)}</p>
-      <div class="scroll"><table>
-      <thead><tr><th>分配的任务</th><th>有效 / 完成</th></tr></thead>
-      <tbody>${tasksTable}</tbody></table></div></section>`:''}
-    ${regression||failed||duplicates.length?`<section><h3>退化与淘汰</h3>
-      ${regression?'<p>相对父代退化最多</p>'+observation(regression)+hypothesis(record,regression):''}
-      ${duplicates.length?`<p>重复提案 ${duplicates.length} 次，占已完成尝试的 ${percentage(duplicates.length/completed.length)}。首例 ${cite(duplicates[0].id)}</p>`:''}
-      ${failed}</section>`:''}
-    ${componentGroups.length||tasksTable||regression||failed||duplicates.length?'</details>':''}
   </div>`
 }
 
@@ -205,17 +89,63 @@ function localStages(record,stages,chain,objective) {
     if (picks.size===4) break
     picks.add(step)
   }
-  return steps.filter(step=>picks.has(step)).map(({row,fact})=>{
+  // Keep contiguous steps together. Attribute each measured change only to its own parent.
+  const anchors=steps.filter(step=>picks.has(step))
+  // Only merge adjacent revisions with evidence of work on the same component.
+  for (let i=anchors.length-1;i>0 && anchors.length>2;i--) {
+    const prev=anchors[i-1].row, next=anchors[i].row
+    const shared=prev.changedComponents?.some(key=>next.changedComponents?.includes(key))
+    if (next.parent===prev.id && shared && (!known.has(prev.id)||known.get(prev.id).title==='算法实现调整'))
+      anchors.splice(i-1,1)
+  }
+  let offset=0
+  return anchors.map(({row,fact})=>{
+    const end=steps.findIndex(step=>step.row===row)+1
+    const versions=steps.slice(offset,end).map(step=>step.row.id)
+    offset=end
     const stage=known.get(row.id)
-    if (stage && stage.title!=='算法实现调整') return stage
-    const first=fact.idea.split(/[，。；！？,;]/,1)[0]
+    if (stage && stage.title!=='算法实现调整') return {...stage,versions}
+    const idea=fact.idea||row.research?.claim?.mechanism||''
+    const first=idea.split(/[。；！？,;]/,1)[0]
+    const title=first.split(/，(?=可|以|有望|能|减少|提高|降低|避免|预期)/)[0]
     return {
-      title:first?'提案假设 · '+shorten(first,34):'版本 '+row.id+' 的代码变化',
-      assumption:first.length<=34?fact.idea.slice(first.length).replace(/^[，。；！？,;]+/,''):fact.idea,
-      localChange:true,
-      versions:[row.id],
+      title:title?shorten(title,42):'版本 '+row.id+' 的代码变化',
+      localChange:row.id, versions,
     }
   })
+}
+
+function stageList(record,cards,chain,objective) {
+  const index=new Map(chain.map(row=>[row.id,row]))
+  const used=new Set()
+  const body=cards.map(stage=>{
+    const steps=chain.filter(row=>row.parent&&index.has(row.parent)&&stage.versions.includes(row.id)&&!used.has(row.id))
+    if (!steps.length) return ''
+    const local=index.get(stage.localChange)
+    const claim=local?.research?.claim
+    const motivation=claim?.observation||stage.bottleneck
+    const idea=local?concept(local):''
+    const plan=idea.startsWith(stage.title)?idea.slice(stage.title.length).replace(/^，/,''):''
+    const mechanism=stage.mechanism||claim?.mechanism||(!plan&&idea!==stage.title?idea:'')
+    const expected=stage.assumption||claim?.expected||plan.replace(/^预期/,'').trim().replace(/^[\s。；！？,;]+$/,'')
+    const facts=steps.map(row=>{
+      used.add(row.id)
+      const fact=versionStory(record,row,index.get(row.parent),objective)
+      const pair=row.parent+' → '+row.id
+      const note=local&&row!==local?concept(row):''
+      return `<span id="story-${h(row.id)}">${note?`<small>${h(row.id)} 思路 · ${h(note)}</small><br>`:''}
+        ${stepLink(row,pair+' · 查看 Diff')}${fact.display?` <small>${fact.display} · ${fact.difference}</small>`:''}</span>`
+    }).join('')
+    const evidence=local?versionStory(record,local,index.get(local.parent),objective).summary:h(stage.evidence)
+    return `<li><h3>${h(stage.title)}</h3>
+      ${motivation?`<p>${local?'模型观察 · ':''}${h(motivation)}</p>`:''}
+      ${mechanism&&mechanism!==stage.title?`<p>${local?'提案思路 · ':''}${h(mechanism)}</p>`:''}
+      ${expected&&expected!==mechanism?`<p class="technical-tradeoff">预期 · ${h(expected)}</p>`:''}
+      ${evidence&&!['已保存代码改动，查看 Diff','查看父子 Diff'].includes(evidence)?`<p><small>${evidence}</small></p>`:''}
+      <div class="technical-cites">${facts}</div>
+      ${stage.tradeoff?`<p class="technical-tradeoff">${h(stage.tradeoff)}</p>`:''}</li>`
+  }).join('')
+  return body?`<ol class="technical-stages">${body}</ol>`:''
 }
 
 export function technicalOverview(record,rows,scoreLabel=displayObjective(record).label) {
@@ -228,34 +158,14 @@ export function technicalOverview(record,rows,scoreLabel=displayObjective(record
     visited.add(node.id)
     chain.unshift(node)
   }
-  const direction=record.config?.direction
   const winner=chain.at(-1)
   const cards=record.showcase||status==='ready'?report.stages:localStages(record,report.stages,chain,objective)
   const baseline=chain[0]?.id==='P00'?chain[0]:null
   const lead=resultLead(record,baseline,winner,objective)
   const fallback=winner?.parent&&status!=='ready'&&!record.showcase&&
     report.stages.every(stage=>stage.title==='算法实现调整')
-  const intro=fallback?storyIntro(record,winner,index.get(winner.parent),objective):h(report.summary)
-  const stages=cards.map(stage=>{
-    const diffs=stage.versions.map(id=>{
-      const row=index.get(id)
-      const pair=row?.parent && (row.parent+' → '+id)
-      if (!pair || !visited.has(id)) return ''
-      const before=index.get(row.parent)
-      const fact=versionStory(record,row,before,objective)
-      return `<span id="story-${h(id)}">${stepLink(row,pair+' · 查看 Diff')}${fact.display?` <small>${fact.display} · ${fact.difference}</small>`:''}</span>`
-    }).filter(Boolean)
-    if (!diffs.length) return ''
-    const local=stage.localChange===true&&stage.versions.length===1?index.get(stage.versions[0]):null
-    const evidence=local?versionStory(record,local,index.get(local.parent),objective).summary:h(stage.evidence)
-    return `<li><h3>${h(stage.title)}</h3>${stage.mechanism?`<p>${h(stage.mechanism)}</p>`:''}
-      ${stage.assumption?`<p><small>提案假设 · ${h(stage.assumption)}</small></p>`:''}
-      ${local||stage.evidence?`<p><small>${evidence}</small></p>`:''}
-      <div class="technical-cites">${diffs.join('')}</div>
-      ${stage.bottleneck||stage.tradeoff?`<details class="stage-rationale"><summary>瓶颈与取舍</summary>
-        ${stage.bottleneck?`<p>${h(stage.bottleneck)}</p>`:''}
-        ${stage.tradeoff?`<p>${h(stage.tradeoff)}</p>`:''}</details>`:''}</li>`
-  }).join('')
+  const intro=fallback?'':h(report.summary)
+  const stages=stageList(record,cards,chain,objective)
   const measured=chain.filter(valid)
   const iterations=row=>{
     const values=(row.evaluation?.artifacts?.instances??[]).map(item=>item.profile?.iterations)
@@ -269,45 +179,17 @@ export function technicalOverview(record,rows,scoreLabel=displayObjective(record
     const fact=versionStory(record,row,index.get(row.parent),objective)
     return `<tr><th scope="row">${cite(row.id)}</th><td>${h(objective.fmt(fact.after))}</td><td>${fact.difference}</td></tr>`
   }).join('')
-  const attempts=rows.filter(row=>row.phase==='finished'&&row.id!=='P00')
-  const branches=new Map()
-  const compare=(left,right)=>(score(left)-score(right))*(direction==='min'?1:-1)
-  if (['min','max'].includes(direction)) {
-    for (const row of attempts) {
-      if (!valid(row) || visited.has(row.id)) continue
-      const key=row.explorationType??''
-      const best=branches.get(key)
-      if (!best || compare(row,best)<0) branches.set(key,row)
-    }
-  }
-  const sideBranches=[...branches.values()].sort(compare).slice(0,3)
-  const duplicates=attempts.filter(row=>row.verdict==='duplicate')
-  const failures=attempts.filter(row=>!valid(row)&&row.verdict!=='duplicate')
-  const rejected=new Map()
-  for (const row of failures) {
-    const stage=row.evaluation?.artifacts?.stages?.at(-1)
-    const key=stage?.status??row.verdict
-    const group=rejected.get(key)??{count:0,id:row.id,reason:stage?.reason||row.reason||'未获得有效分数'}
-    group.count++
-    rejected.set(key,group)
-  }
-  const failuresLabel=[duplicates.length?duplicates.length+' 次重复':'',
-    failures.length?failures.length+' 次未计分':''].filter(Boolean).join(' · ')
-  const attributed=chain.filter(row=>references(row).length || row.hypothesis)
   const devCount=record.baseline?.artifacts?.instances?.length
   const testCount=record.testReport?.baseline?.artifacts?.instances?.length
   const sample=[devCount?'开发集 '+devCount+' 例':'',testCount?'独立测试集 '+testCount+' 例':'',
     record.study?.seed!=null?'求解种子 '+record.study.seed:''].filter(Boolean).join(' · ')
-  const recommendations=report.recommendations.map(item=>`<li><h3>${h(item.title)}</h3>
-    <p>${h(item.mechanism)}</p><p class="technical-tradeoff">${h(item.basis)} ${item.versions.filter(id=>index.has(id)).map(cite).join('、')}</p>
-    <p><b>验证方法</b>　${h(item.validation)}</p></li>`).join('')
   const source=record.showcase?'公开回放 · 依据代码差异与实测记录整理':status==='ready'?'AI 技术总结 · 版本与得分取自实验记录':
     status==='pending'?'本地事实概述 · AI 技术总结生成中':
     status==='failed'?'本地事实概述 · 本次 AI 技术总结未完成':'本地事实概述'
   return `<div class="technical-overview stories">
     <header><h2>${h(report.title)}</h2><p>${intro} ${lead}</p><small role="status">${source}</small></header>
-    ${winner?.parent?`<p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>cite(row.id)).join('<span class="arrow"> → </span>')}</p>`:''}
-    ${stages?`<section><h2>开发最佳如何形成</h2><ol class="technical-stages">${stages}</ol>
+    ${winner?.parent?`<p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>row.parent?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>`:''}
+    ${stages?`<section><h2>开发最佳如何形成</h2>${stages}
       <small>实测比较整版程序。单项改动的贡献待对照验证。</small></section>`:''}
     <details class="measured-path"><summary>沿途实测与求解收敛</summary>
       ${stats?`<div class="scroll"><table><thead><tr><th>版本</th><th>${h(scoreLabel)}</th><th>相对父代</th></tr></thead><tbody>${stats}</tbody></table></div>`:''}
@@ -316,26 +198,11 @@ export function technicalOverview(record,rows,scoreLabel=displayObjective(record
         <p>仅展示各版本完整记录的逐例合计。</p><ul>${iterationDetails}</ul></details>`:''}
       ${sample?`<p class="technical-tradeoff">${h(sample)}。${testCount&&datasetRelation?h(datasetRelation):''}</p>`:''}
     </details>
-    ${recommendations?`<details><summary>下一步验证</summary><ol class="technical-next">${recommendations}</ol></details>`:''}
-    <details><summary>其他探索、失败与生成依据${failuresLabel?` <small>· ${failuresLabel}</small>`:''}</summary>
-      ${sideBranches.length?`<div class="technical-branches"><h3>有效旁支</h3>
-        ${sideBranches.map(row=>{
-          const idea=row.hypothesis?.replace(/\s+/g,' ').trim()
-          const excerpt=idea?.length>140?idea.slice(0,140)+'…':idea
-          return `<p>${cite(row.id)}　${title(row)||'其他方向'} · ${h(scoreLabel)} ${show(score(row))}
-            ${excerpt?' · 模型假设 '+h(excerpt):''}</p>`
-        }).join('')}</div>`:''}
-      <p>参考版本只证明代码或摘要曾进入提案上下文，是否复用以实际 Diff 为准。</p>
-      ${duplicates.length?`<p>重复提案 ${duplicates.length} 次 · 首例 ${cite(duplicates[0].id)}</p>`:''}
-      ${[...rejected.values()].map(group=>`<p>${group.count} 次 · 首例 ${cite(group.id)}　${h(group.reason)}</p>`).join('')}
-      ${attributed.map(row=>`<div class="technical-source"><b>${cite(row.id)}</b>${hypothesis(record,row)}
-        ${references(row).length?`<p>参考版本　${citations(references(row))}</p>`:''}</div>`).join('')}
-    </details>
     ${canGenerate?'<button type="button" class="secondary" data-act="overview-preview">预览并生成 AI 技术总结</button>':''}
   </div>`
 }
 
-export function researchDetail(record,row,version) {
+export function researchDetail(record,row,version,diagnostics='') {
   const refs=references(row)
   const full=record.study?.algorithmMode==='full'
   const features=full&&valid(row)&&row.behavior
@@ -347,7 +214,7 @@ export function researchDetail(record,row,version) {
     Number.isInteger(evidence?.attemptsSinceBest)?`距上次刷新 ${evidence.attemptsSinceBest} 次尝试`:''
   ].filter(Boolean).join(' · ')
   const arm=Object.hasOwn(arms,evidence?.arm)?arms[evidence.arm]:''
-  const prompt=version?.receipt?.prompt
+  const {prompt,response,...metadata}=version?.receipt??row.receipt??{}
   const referenceRole=ref=>evidence?.exchangeReference===ref.id?'跨分支补充参考':
     ref.role==='behavior'&&record.strategy?.qualitySearch?
     (full?'结构与行为参考':'结构差异参考'):roles[ref.role]
@@ -359,7 +226,7 @@ export function researchDetail(record,row,version) {
     return counts.length?[cite(ref.id)+' '+h(counts.join('、'))]:[]
   })
   const entry=(label,html)=>html?`<div><dt>${label}</dt><dd>${html}</dd></div>`:''
-  return `<details class="research-detail"><summary>提案与搜索依据</summary>
+  return `<details class="research-detail" data-detail-key="technical-${h(row.id)}"><summary>技术详情 · ${h(row.id)}</summary>
     ${hypothesis(record,row)}
     <dl>
       ${entry('直接父代',row.parent?[cite(row.parent),h(cause),h(arm),h(note)].filter(Boolean).join(' · '):'')}
@@ -371,8 +238,13 @@ export function researchDetail(record,row,version) {
       ${entry('静态推断',row.changeLevel?h(row.changeLevel)+' · '+h(levels[row.changeLevel])+' · 按改动范围标记':'')}
       ${entry('行为特征',features?'前半程改善占比 '+percentage(features.earlyGain)+' · 最佳解出现时间平均占预算 '+percentage(features.lastImprovement):'')}
     </dl>
+    ${refs.length?'<p>参考仅说明提供了上下文，是否采纳请核对代码差异。</p>':''}
+    ${row.research?details('研究记录',row.research):''}
+    ${diagnostics}
     ${omitted.length?`<details><summary>参考内容省略明细</summary><p>${omitted.join('<br>')}</p></details>`:''}
     ${prompt?details(record.mode==='offline'?'离线提案上下文':'提案原文 · 回执中的请求',prompt):''}
+    ${response!=null?details('结构化响应',response):''}
+    ${Object.keys(metadata).length?details('提案回执 · 调用记录',metadata):''}
     ${!prompt&&row.promptSha256?details('提案上下文摘要 · SHA-256',row.promptSha256):''}
     ${full?solverProfile(row.evaluation?.artifacts?.instances??[]):''}
   </details>`
@@ -388,31 +260,15 @@ function resultLead(record,baseline,winner,objective) {
   return `开发集 ${cite(baseline.id)} → ${cite(winner.id)}，${fact.display}${percentage}。`
 }
 
-function storyIntro(record,winner,parent,objective) {
-  const fact=versionStory(record,winner,parent,objective)
-  const idea=fact.idea?`提案思路 · ${h(shorten(fact.idea.replace(/[。！？]$/,''),95))}。 `:''
-  return `${idea}${fact.summary}。`
-}
-
 export function methodOverview(record,chain,objective) {
   const winner=chain.at(-1), base=chain[0]
   if (!winner?.parent || base.id!=='P00') return ''
-  const index=new Map(chain.map(row=>[row.id,row]))
   const stages=localStages(record,[],chain,objective)
-  const anchors=new Set(stages.flatMap(stage=>stage.versions))
   return `<div class="method-story">
-    <header><h2>开发最佳的算法演进</h2><p>${storyIntro(record,winner,index.get(winner.parent),objective)}
-      ${resultLead(record,base,winner,objective)}</p></header>
-    <p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>anchors.has(row.id)?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>
-    ${stages.map(stage=>{
-      const row=index.get(stage.versions[0])
-      const parent=index.get(row.parent)
-      const fact=versionStory(record,row,parent,objective)
-      return `<section id="story-${h(row.id)}"><h3>${h(stage.title)}</h3>
-        <p>${fact.summary}。${fact.display?` ${cite(parent.id)} → ${stepLink(row)} 实测 <b>${fact.display}</b> · ${fact.difference}。`:''}</p>
-        ${stage.assumption?`<p><small>${h(stage.assumption)}</small></p>`:''}</section>`
-    }).join('')}
-    <small>实测来自整版比较，单项改动的贡献待对照验证。</small></div>`
+    <header><h2>开发最佳的算法演进</h2><p>${resultLead(record,base,winner,objective)}</p></header>
+    <p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>row.parent?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>
+    ${stageList(record,stages,chain,objective)}
+    <small>提案记录描述改进思路。实测来自整版比较，单项改动的贡献待对照验证。</small></div>`
 }
 
 // Only state changes visible in both literal diff excerpts. Other descriptions
@@ -440,11 +296,11 @@ function codeChange(change) {
   const declared=/^\s*(?:def|class) ([A-Za-z_]\w*)\s*[(.:]/gm
   const removed=new Set([...change.before.matchAll(declared)].map(match=>match[1]))
   const added=[...change.after.matchAll(declared)].map(match=>match[1]).filter(name=>!removed.has(name))
-  if (added.length) return `Diff 新增定义 <code>${h([...new Set(added)].slice(0,3).join('、'))}</code>`
+  if (added.length) return `Diff 涉及定义 <code>${h([...new Set(added)].slice(0,3).join('、'))}</code>`
   const fixed=/^for (\w+) in range\((\d+)\):$/gm
   const previousLoops=[...change.before.matchAll(fixed)],loops=[...change.after.matchAll(fixed)]
   if(previousLoops.length===1&&loops.length===1&&previousLoops[0][1]===loops[0][1]&&previousLoops[0][2]!==loops[0][2])
     return `Diff 中循环上限从 ${h(previousLoops[0][2])} 调至 ${h(loops[0][2])}`
   const imported=change.after.match(/^from ([\w.]+) import (\w+)$/m)
-  return imported&&!change.before.includes(imported[0])?`代码引入 <code>${h(imported[1]+'.'+imported[2])}</code>`:''
+  return imported&&!change.before.includes(imported[0])?`Diff 涉及导入 <code>${h(imported[1]+'.'+imported[2])}</code>`:''
 }

@@ -161,7 +161,7 @@ export function intakeSummary(meta,current,budget='',rulesVisible=false) {
     ${budget?`<p>${h(budget)}</p>`:''}
     ${primary}
     ${!locked&&needsRules&&canDesign&&hasJudgeCandidate?action('evaluator','选择已有评测器','link'):''}
-    ${rulesVisible?'':businessGuards(current,meta)}
+    ${rulesVisible?'':businessGuards(current,meta,{view:'summary'})}
     <details id="intake-evidence"><summary>识别依据与当前配置</summary>
       ${expression?`<p>评分表达式 ${h(clip(expression))}</p>`:''}
       ${constraints&&(meta.business||current.constraints)?`<p>静态识别的约束待试跑确认。 ${h(clip(constraints))}</p>`:''}

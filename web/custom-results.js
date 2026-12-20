@@ -1,3 +1,4 @@
+import {researchDetail} from './research.js'
 import {baselineReport,candidateCheck,prepared,targetResult} from './preflight.js'
 import {elitePanel,progress as searchProgress} from './strategy.js'
 import {displayObjective,packingLayout} from './curve.js'
@@ -216,13 +217,11 @@ export function report(record, pick) {
       <span class="badge ${row.verdict==='promoted'?'ok':''}">${result(row)}</span></div>
     <p>${h(row.reason || (parent ? '正在等待模型返回提案并在本地评测。' : '本地实测的初始版本。'))}</p>
     ${candidateCheck(record,row)}
-    ${row.receipt?.response?.hypothesis ? `<p>模型假设　${h(row.receipt.response.hypothesis)}</p>` : ''}
     ${row.evaluation ? breakdown(baseline,parent && row.evaluation) : ''}
-    ${row.diff ? diff(row.diff) : row.source ? `<pre>${h(row.source)}</pre>` : ''}
+    ${row.diff ? `<div id="version-diff">${diff(row.diff)}</div>` : row.source ? `<pre>${h(row.source)}</pre>` : ''}
     ${row.diff && row.source ? details('查看源码',row.source) : ''}
-    ${row.feedback ? details('本轮收到的反馈', row.feedback) : ''}
-    ${row.receipt?.prompt ? details('实际提案请求',row.receipt.prompt) : ''}
-    ${row.receipt ? details('提案回执',{...row.receipt,prompt:undefined}) : ''}
+    ${row.parent||row.receipt||row.feedback?researchDetail(record,row,row,
+      row.feedback?details('本轮收到的反馈',row.feedback):''):''}
     </details>
     ${elitePanel(record,versions,row.id)}`
 }

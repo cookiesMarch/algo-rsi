@@ -92,7 +92,7 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 .authorization .primary { margin-top:14px }
 #page #catalog { max-width:900px }
 .catalog-list > p { padding:24px }
-.record-row,.example-row { display:flex; gap:24px; align-items:center; padding:21px var(--gap);
+.record-row { display:flex; gap:24px; align-items:center; padding:21px var(--gap);
   text-decoration:none; color:var(--ink); font-size:13px }
 .catalog-list > :not(:first-child) { border-top:1px solid var(--line) }
 .catalog-list > :first-child { border-radius:15px 15px 0 0 }
@@ -100,11 +100,10 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 .catalog-list > :only-child { border-radius:15px }
 .catalog-list > * > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere }
 .catalog-list a.secondary { display:inline-flex; text-decoration:none; border-radius:7px; white-space:nowrap }
-.record-row:hover, .example-row a:hover { background:#f7f6fe; color:var(--accent) }
-.record-row b, .example-row b { display:block; font-size:15px; font-weight:600; margin-bottom:4px }
-.record-row time { color:var(--muted) }
+.record-row:hover { background:#f7f6fe; color:var(--accent) }
+.record-row b { display:block; font-size:15px; font-weight:600; margin-bottom:4px }
 .record-row .icon { color:var(--muted) }
-.record-row span:nth-child(3) { min-width:58px; text-align:right }
+.record-row .record-status { min-width:58px; text-align:right }
 .search-info { font-size:13px; color:var(--muted) }
 .search-info details { margin:0; padding:4px 0; border:0 }
 .search-info dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:12px 0; gap:6px 18px }
@@ -154,9 +153,8 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
   #launch small { display:none }
   #preview { margin-left:7px }
   #studio.baseline nav { justify-content:flex-start }
-  .record-row,.example-row { padding:16px; gap:12px }
-  .record-row time { display:none }
-  .record-row b,.example-row b { font-size:14px }
+  .record-row { padding:16px; gap:12px }
+  .record-row b { font-size:14px }
   .record-row .icon { display:none }
 }
 @media(max-width:380px) {

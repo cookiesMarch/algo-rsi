@@ -5,7 +5,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from algo_rsi.experiment.records import digest
 
-from . import history
+from . import history, intake, quickstart
 from .scope import check
 
 # Publication order and digests of the reviewed, redacted records. Each record
@@ -28,6 +28,31 @@ def load(folder):
     record = history.load(folder)
     check(digest(record) == _PUBLIC[folder.name], "公开展示包已变更")
     return record
+
+
+_STARTERS = {
+    "874af9a4775b4f4589d805552bf53d9b": "circle-packing",
+    "69669424caa248d19a80af7c6ba2b256": "vrptw",
+}
+
+
+def starter(key):
+    folder = root() / key
+    record = load(folder)
+    check(record["status"] == "completed")
+    files, budget = quickstart.published(_STARTERS[key])
+    config = intake.inspect(files)["config"]
+    initial = history.select(folder, record, "P00")
+    check(history.changed(files, config) == initial["sources"])
+    strategy = {"iterations": budget["limit"], **budget["strategy"]}
+    check(record["limit"] == budget["limit"] and record["strategy"] == strategy)
+    # Never pass the replay, its report, or later versions to the new draft.
+    return {
+        "config": config,
+        "strategy": strategy,
+        "limit": budget["limit"],
+        "status": "completed",
+    }, files
 
 
 def read(path, key, query):

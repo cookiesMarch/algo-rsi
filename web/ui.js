@@ -22,8 +22,8 @@ export const option = (value, label, current) =>
   `<option value="${h(value)}" ${current === value ? 'selected' : ''}>${h(label)}</option>`
 export const jump = (label, tab, pick = '', at = '') =>
   `<button class="link" data-tab="${tab}" data-pick="${h(pick)}" data-at="${at}">${h(label)}${icon('jump')}</button>`
-export const details = (label, value) =>
-  `<details><summary>${h(label)}</summary><pre>${h(typeof value === 'string' ? value : JSON.stringify(value, null, 2))}</pre></details>`
+export const details = (label, value, key) =>
+  `<details${key?` data-detail-key="${h(key)}"`:''}><summary>${h(label)}</summary><pre>${h(typeof value === 'string' ? value : JSON.stringify(value, null, 2))}</pre></details>`
 export const button = (action, label, disabled = false, cls = 'primary') =>
   `<button class="${cls}" data-act="${action}" ${disabled ? 'disabled' : ''}>${h(label)}</button>`
 export const hash = id => `<code title="${h(id)}">${h(id?.slice(0, 9))}</code>`
@@ -90,7 +90,7 @@ function guardText({scope,label,count,stage,direction,items}) {
   return prefix+subject+label+rule+(all?'（共 '+count+' 例）':'')
 }
 
-export function businessGuards(config,meta,{mappingOnly=false}={}) {
+export function businessGuards(config,meta,{view='detail'}={}) {
   const groups=guardGroups(config,meta)
   if (!groups.length) return ''
   const has=stage=>groups.some(g=>g.stage===stage)
@@ -99,6 +99,10 @@ export function businessGuards(config,meta,{mappingOnly=false}={}) {
     test?'搜索阶段不限制这些指标，复评对比测试集原版。':
     search?'搜索对比评测集原版。':''
   const pending=[...new Set(groups.filter(g=>g.scope==='unknown').map(g=>g.items[0].key))]
+  if (view==='warnings' && !pending.length && !has('inactive')) return ''
+  const summary='<p>'+h(groups.map(guardText).join('；'))+'。'+note+
+    (pending.length?(pending.length===groups.length?'业务名称待确认。':'业务名称待确认 · '+h(pending.join('、'))+'。'):'')+'</p>'
+  if (view!=='detail') return summary
   const lines=groups.flatMap(g=>g.items.map(item=>{
     const name=g.scope==='unknown'?'业务名待确认':h(g.label)
     const instance=item.index?' · 实例 '+item.index:''
@@ -106,7 +110,5 @@ export function businessGuards(config,meta,{mappingOnly=false}={}) {
     return `<li><code>${h(item.key)}</code> · ${name}${instance} · ${stages[g.stage]} · ${limit(g.direction)} (${h(g.direction)})${source}</li>`
   }))
   const mapping='<details><summary>保护指标映射</summary><ul>'+lines.join('')+'</ul></details>'
-  if (mappingOnly && !pending.length && !has('inactive')) return mapping
-  return '<p>'+h(groups.map(guardText).join('；'))+'。'+note+
-    (pending.length?(pending.length===groups.length?'业务名称待确认。':'业务名称待确认 · '+h(pending.join('、'))+'。'):'')+'</p>'+mapping
+  return summary+mapping
 }

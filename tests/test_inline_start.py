@@ -17,16 +17,16 @@ def test_bound_inline_consent():
         input=r"""
     import assert from 'node:assert/strict'
     import {prepared} from './web/preflight.js'
-    import {authorized,grant,bindLaunch} from './web/workbench.js'
+    import {authorized,grant,bindLaunch,setLaunchActivity} from './web/workbench.js'
     for (const limit of [2,4,5,40,60]) {
       const p={config:{entry:'m:solve',targets:['m#module']},limit,strategy:{seconds:90},
         provider:limit===5?'qoder':'codex',baseline:{valid:true,score:2},ticket:'t',token:'k',
         promptPreview:'<request>',preview:{'m#module':'<editable>'},proposalContext:{x:'<read>'},
         selftestGate:{blocked:false,status:'passed'}}
       const html=prepared(p,false)
-      for(const text of [limit===5?'Qoder':'Codex','90 秒',limit+' 次','查看发送内容',
-        '&lt;request&gt;','&lt;editable&gt;','&lt;read&gt;','失败计次'])assert.ok(html.includes(text),text)
-      assert.doesNotMatch(html,/<dialog|confirm-limit|<request>|<editable>|<read>|\schecked[ >]/)
+      for(const text of [limit===5?'Qoder':'Codex','90 秒',limit+' 次','查看发送范围',
+        '&lt;editable&gt;','&lt;read&gt;','失败计次'])assert.ok(html.includes(text),text)
+      assert.doesNotMatch(html,/首轮发送预览|&lt;request&gt;|<dialog|confirm-limit|<request>|<editable>|<read>|\schecked[ >]/)
       assert.doesNotMatch(html,/修改实验定义|id="consent"|越高越好|越低越好/)
       assert.equal(html.match(/data-act="start"/g).length,1)
       assert.match(html,/data-act="start">开始进化/)
@@ -37,6 +37,15 @@ def test_bound_inline_consent():
       const click={type:'click',isTrusted:true,target:button}
       global.document={querySelector:()=>button}
       bindLaunch(p)
+      for (const job of [{active:'busy'}, {otherActive:true}]) {
+        setLaunchActivity(p,job)
+        assert.equal(button.disabled,true)
+        assert.equal(authorized(p,click),false)
+        setLaunchActivity({...p},{active:null,otherActive:false})
+        assert.equal(button.disabled,true)
+        setLaunchActivity(p,{active:null,otherActive:false})
+        assert.equal(authorized(p,click),true)
+      }
       assert.equal(authorized(p),false)
       assert.equal(authorized(p,{...click,isTrusted:false}),false)
       assert.equal(authorized(p,{...click,target:{}}),false)
@@ -47,7 +56,10 @@ def test_bound_inline_consent():
           {token:'new'},{selftestGate:{blocked:true}},{preview:{x:'changed'}}]){
         const q={...p}
         button.disabled=false;bindLaunch(q);assert.equal(authorized(q,click),true)
+        setLaunchActivity(q,{otherActive:true})
         Object.assign(q,patch)
+        setLaunchActivity(q,{active:null,otherActive:false})
+        assert.equal(button.disabled,true)
         assert.throws(()=>grant(q,click))
       }
       for(const patch of [{promptPreview:' '},{ticket:null},{preview:{}},{baseline:{valid:false}},

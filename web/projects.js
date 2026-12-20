@@ -1,10 +1,10 @@
-import {bindCatalog} from './gallery.js'
+import {featuredProjects} from './gallery.js'
 import {reportProject,reportIssue,syncIntake,metricName,scoreRule,lockedExecution} from './intake.js'
 import {mountTests,offerTests,resetTests,selftestGateMessage,testBeforePlan,testExamples,testReport,testsRunning} from './selftest.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
 import {businessGuards, h, icon, option} from './ui.js'
 import {sourceViewer,reuseNotice} from './frozen-source.js'
-import {splitOptions,splitDataset,bindLaunch,clearLaunch,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
+import {splitOptions,splitDataset,bindLaunch,setLaunchActivity,clearLaunch,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure,configureSolve} from './strategy.js'
 import {revealSelection} from './lineage.js'
 import {mountExploration,setExplorationTab} from './exploration.js'
@@ -12,7 +12,7 @@ import {versionStory} from './research.js'
 import {ruleConflict} from './preflight.js'
 import {mountStudy} from './gh-results.js'
 import {
-  choices, planPage, examples, fileTree, guard, ledger, outcome, readFolder,
+  choices, inspectionRow, planPage, fileTree, guard, ledger, outcome, readFolder,
   replayFor, sourcesList, versions, vehicleWarning
 } from './project-views.js'
 
@@ -338,7 +338,7 @@ function syncReview() {
   const meta=state.meta
   Object.assign(current,readGuards(meta))
   const rules=$('#business-guards')
-  const markup=businessGuards(current,meta,{mappingOnly:true})
+  const markup=businessGuards(current,meta,{view:'warnings'})
   if (rules.dataset.rendered!==markup) {
     rules.innerHTML=markup
     rules.dataset.rendered=markup
@@ -433,7 +433,7 @@ export function focusReviewField(key) {
   }
   if (key==='dependencies') key='trusted'
   if (['guards','searchGuards','guard-settings'].includes(key)) {
-    if ($('#guard-settings').hidden) key='business-guards'
+    if ($('#guard-settings').hidden) key=$('#business-guards').hidden?'constraints':'business-guards'
     else {
       openGuards()
       key='guards'
@@ -590,7 +590,6 @@ function setup(meta,{skipped,editing=false}={}) {
   viewFile(meta.assistant?'assistant_judge.py':first || names.find(name=>name.endsWith('.py')) || '')
   protectJudge()
   form.hidden=false
-  $('#examples').hidden=true
   if ($('#scope-options').open) revealFile()
 }
 
@@ -617,11 +616,11 @@ async function inspect(id,items) {
   state.plan=null
   form.hidden=true
   $('#replay').hidden=true
-  $('#examples').hidden=false
   $('#source option[data-local]')?.remove()
   $('#source').hidden=$('#source').options.length===1 && !items && !id
   const source=state.index.sources.find(s=>s.id===id)
   if (id && !source) throw Error('没有找到此项目，请重新选择')
+  $('#featured-projects').hidden=!!(id||items)
   if (!id && !items) return
   let upload, meta
   try {
@@ -635,7 +634,6 @@ async function inspect(id,items) {
     form.hidden=true
     state.failure=e.message
     $('#review-import').hidden=false
-    $('#examples').hidden=true
     return review()
   }
   if (!meta.nativeSearch || meta.intake?.environment?.error) review()
@@ -733,7 +731,16 @@ async function changeSplit(undo) {
   updateDatasets()
 }
 
-async function plan(preview=false) {
+function updateActivity(index) {
+  const busy=!!(index.active || index.otherActive)
+  const wasBusy=!!(state.index.active || state.index.otherActive)
+  state.index.active=index.active
+  state.index.otherActive=index.otherActive
+  if (busy!==wasBusy) header('new',busy?'实验运行中':'')
+  if (state.plan) setLaunchActivity(state.plan,index)
+}
+
+async function plan() {
   if (!state.meta || !$('#trusted').checked) return
   if (testsRunning()) throw Error('请等待评测器自测完成')
   state.plan=null
@@ -746,12 +753,13 @@ async function plan(preview=false) {
   const request={snapshot:state.meta.snapshot,bks:bksInput(),config,...dependencies(),...budget(),...(checkMode()==='waived'?{checkMode:'waived'}:{}),trusted:true}
   const examples=testExamples($('#judge-tests'))
   if (examples) request.examples=examples
-  await testBeforePlan($('#judge-tests'),examples)
+  await testBeforePlan($('#judge-tests'),examples,state.meta.reuse?.checks)
   $('#plan').textContent='预检与评测中…'
   const result=await api('plan',{...request,inlineConsent:true})
   if ((result.localBks?.value??null)!==request.bks) throw Error('本机参考值已变化，请重新预检。')
-  if (result.provider!==state.index.provider) {
-    state.index.provider=result.provider
+  const current=await api('state')
+  if (result.provider!==state.index.provider || result.provider!==current.provider) {
+    state.index.provider=current.provider
     throw Error('模型供应商已变更，请核对发送范围和预算后重新预检。')
   }
   if (result.baseline.direction!==undefined && result.baseline.direction!==config.direction)
@@ -766,17 +774,12 @@ async function plan(preview=false) {
   $('#run').replaceChildren()
   $('#studio').classList.add('baseline')
   $('#studio').hidden=false
-  $('article').innerHTML=planPage(state.plan,!!(state.index.active||state.index.otherActive))
+  $('article').innerHTML=planPage(state.plan)
   bindLaunch(state.plan)
+  updateActivity(current)
   showStep(1,[0,1])
   $('article').scrollTop=0
   window.scrollTo(0,0)
-  if (preview) {
-    $('article .baseline-evidence').open=true
-    const panel=$('article .launch-preview')
-    panel.open=true
-    panel.scrollIntoView({block:'start'})
-  }
 }
 
 async function start(event) {
@@ -847,12 +850,14 @@ function sidebarControlKey(control) {
 function drawRun() {
   const {record,pick,version,verified,stopping}=state
   const rows=versions(record)
-  const row=rows.find(r=>r.id===pick) ?? rows.at(-1)
+  const row=inspectionRow(record,rows,pick)
   const article=$('article'), left=$('.ledger')?.scrollTop??0
   const wasOpen=$('#curve')?.open
   const priorTab=$('article [data-explore][aria-pressed=true]')?.dataset.explore
   const inspectorOpen=$('.version-inspector')?.open
-  const expanded=new Set(Array.from(article.querySelectorAll('details[open]'),d=>d.querySelector('summary').textContent))
+  const detailKey=d=>d.dataset.detailKey??d.querySelector('summary').textContent
+  const expanded=new Set(Array.from(article.querySelectorAll('details[open]'),detailKey))
+  const scrollTop=article.scrollTop
   const active=document.activeElement
   const sidebar=$('#run')
   const sidebarControls='summary,button[data-act],button[data-pick],a[href]'
@@ -881,15 +886,18 @@ function drawRun() {
   const inspector=$('.version-inspector')
   if (inspector && state.story===row.id) {
     const fact=versionStory(record,row,rows.find(item=>item.id===row.parent))
-    inspector.querySelector('summary').insertAdjacentHTML('afterend',
+    const diff=inspector.querySelector('#version-diff')
+    const insert=diff??inspector.querySelector('summary')
+    insert.insertAdjacentHTML(diff?'beforebegin':'afterend',
       `<div class="story-return"><button type="button" class="link" data-act="back-story">← 返回 AI 概述 · ${h(row.id)}</button>
       <p>${fact.summary}　${fact.display} · ${fact.difference}</p></div>`)
   }
   if ($('.ledger')) $('.ledger').scrollTop=left
   for (const d of article.querySelectorAll('details')) {
-    if (d.id!=='curve' && expanded.has(d.querySelector('summary').textContent)) d.open=true
+    if (d.id!=='curve' && expanded.has(detailKey(d))) d.open=true
   }
   if (inspectorOpen && $('.version-inspector')) $('.version-inspector').open=true
+  if (tab===priorTab && stage>=2) article.scrollTop=scrollTop
   if (area && active.hasAttribute('data-pick')) $(area+' [aria-pressed=true]')?.focus({preventScroll:true})
   if (focusSidebar!=null)
     Array.from(sidebar.querySelectorAll(sidebarControls)).find(el=>sidebarControlKey(el)===focusSidebar)?.focus({preventScroll:true})
@@ -898,13 +906,13 @@ function drawRun() {
 
 async function select(record,pick,previous=null) {
   const rows=versions(record)
-  const row=rows.find(r=>r.id===pick) ?? rows.at(-1)
+  const row=inspectionRow(record,rows,pick)
   const pending=row.id==='P00' && !record.initial && !record.events.length
   const version=pending || ['started','incomplete'].includes(row.phase)?null:
     await api('version?id='+encodeURIComponent(record.id)+'&pick='+encodeURIComponent(row.id))
   // A foreground selection takes priority over an in-flight poll.
   if (previous && (state.busy || interacting() || state.record!==previous || state.pick!==pick)) return
-  Object.assign(state,{record,pick,version})
+  Object.assign(state,{record,pick,version,versionId:row.id})
   drawRun()
 }
 
@@ -912,10 +920,10 @@ async function refresh() {
   const old=state.record
   const record=await api('run?id='+encodeURIComponent(run))
   if (old && (state.busy || interacting() || old!==state.record || JSON.stringify(old)===JSON.stringify(record))) return
-  const pick=state.pick ?? (!old && ['completed','stopped'].includes(record.status) ? record.best : null)
+  const pick=state.pick
   // Avoid fetching full immutable sources again on every poll.
-  const row=versions(record).find(r=>r.id===pick)
-  if (row && state.version) {
+  const row=inspectionRow(record,versions(record),pick)
+  if (state.version && row.id===state.versionId) {
     state.record=record
     drawRun()
   } else {
@@ -1010,8 +1018,8 @@ async function action(el,event) {
     if (state.stage<2) changeStage(2)
     const inspector=$('article .version-inspector')
     if (inspector) inspector.open=true
-    const detail=(state.story&&inspector?.querySelector('[data-act="back-story"]'))||
-      (el.hasAttribute('data-technical-diff')&&$('#version-diff'))||
+    const detail=(el.hasAttribute('data-technical-diff')&&$('#version-diff'))||
+      (state.story&&inspector?.querySelector('[data-act="back-story"]'))||
       inspector?.querySelector('summary')||$('.detail-head')
     if (detail) {
       if (!detail.matches('summary,button')) detail.tabIndex=-1
@@ -1085,9 +1093,6 @@ globalThis.addEventListener?.('pageshow',event=>{
 
 form.addEventListener('click',e=>{
   if (e.target.closest('[data-split],[data-unsplit]')) task(()=>changeSplit(e.target.hasAttribute('data-unsplit')))
-})
-$('#preview-submit').addEventListener('click',()=>{
-  if (form.reportValidity()) task(plan,true)
 })
 form.addEventListener('submit',e=>{
   e.preventDefault()
@@ -1227,11 +1232,11 @@ task(async()=>{
   header('new',index.active||index.otherActive?'实验运行中':'')
   $('.page-title').insertAdjacentHTML('afterend',steps(0,[0]))
   $('#source').innerHTML=sourcesList(index.sources)
-  $('#examples').innerHTML=examples(index)
-  bindCatalog($('#examples'))
+  $('#featured-projects').innerHTML=featuredProjects(index)
   $('#environment').hidden=index.available
   configure(index.search)
   $('#page').hidden=false
+  if (params.has('reuse')||ticket) $('#featured-projects').hidden=true
   if (params.has('reuse')) {
     const meta=await api('inspect',{reuse:params.get('reuse')})
     setup(meta)
@@ -1251,6 +1256,21 @@ task(async()=>{
     notice('请核对检查与评分代码，再预检并评测基线')
   } else await inspect(params.get('source'))
 })
+
+// Only update availability. A status refresh must never recreate a plan or reauthorize a changed draft.
+let checkingActivity=false
+setInterval(async()=>{
+  const {plan,index}=state
+  if (run || !index || state.busy || checkingActivity || document.hidden ||
+      (!plan && !index.active && !index.otherActive)) return
+  checkingActivity=true
+  try {
+    const current=await api('state')
+    if (!state.busy && state.plan===plan && state.index===index) updateActivity(current)
+  } catch {
+    // Keep the last known state until the next check. Start always rechecks the lock server-side.
+  } finally { checkingActivity=false }
+},4000)
 
 let polling=false
 setInterval(async()=>{

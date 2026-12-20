@@ -18,7 +18,7 @@ def test_stage_controls_and_frozen_views():
         assert.equal((quiet.match(/ disabled/g)||[]).length,3)
         assert.equal(reuseNotice({designerLocal:true}),'')
         assert.match(reuseNotice({designerLocal:true,localOnly:true}),/仅允许本地预检/)
-        assert.match(reuseNotice({reused:true,reuse:{limit:40,review:true}}),/请仔细核对发送预览/)
+        assert.match(reuseNotice({reused:true,reuse:{limit:40,review:true}}),/请仔细核对发送范围/)
         const draft=steps(0,[0],'需要导入')
         assert.match(draft,/aria-current="step"><button type="button" data-stage="0">/)
         assert.equal((draft.match(/ disabled /g)||[]).length,3)

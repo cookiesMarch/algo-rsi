@@ -34,9 +34,23 @@ export function projectRecord(run) {
   return {title:run.title,source,archive:isBundled && run.id===bundled.oldVrp}
 }
 
-export function management(key,title,active=false) {
+export function featuredProjects(index) {
+  const cards=index.records.flatMap(run=>{
+    const meta=index.catalog?.['project:'+run.id]
+    if (!run.canFeature || run.status!=='completed' || run.id===index.active ||
+        meta?.removed || !(meta?.featured??run.featuredRank)) return []
+    return [`<div class="featured-project">
+      <a href="${h(runLink(run.id))}"><b>${h(meta?.title??run.title)}</b>
+        <small>${run.showcase?'公开精简回放 · ':''}查看实验</small></a>
+      <a class="secondary" href="/projects?reuse=${encodeURIComponent(run.id)}">基于此项目新建</a>
+    </div>`]
+  })
+  return cards.length?'<h2>示例项目</h2>'+cards.join(''):''
+}
+
+export function management(key,title,active=false,featured) {
   return `<button type="button" class="catalog-more" aria-label="管理 ${h(title)}" aria-haspopup="dialog"
-    data-manage="${h(key)}" data-title="${h(title)}" ${active?'data-active':''}>⋯</button>`
+    ${featured==null?'':`data-featured="${featured}"`} data-manage="${h(key)}" data-title="${h(title)}" ${active?'data-active':''}>⋯</button>`
 }
 
 export function trash(items) {
@@ -71,11 +85,13 @@ export function bindCatalog(container) {
       return
     }
     const dialog=document.createElement('dialog')
-    const type=key.startsWith('example:')?'示例项目':'实验记录'
+    const type='实验记录'
+    const {featured}=button.dataset
     dialog.className='catalog-dialog'
     dialog.setAttribute('aria-label','管理'+type)
     dialog.innerHTML=`<form><label>重命名${type}<input value="${h(title)}" maxlength="120" required autofocus></label>
-      <div>${button.hasAttribute('data-active')?'':'<button type="button" class="remove">删除</button>'}
+      <div>${featured==null?'':`<button type="button" class="feature">${featured==='true'?'取消示例项目':'设为示例项目'}</button>`}
+      ${button.hasAttribute('data-active')?'':'<button type="button" class="remove">删除</button>'}
       <button type="button" class="cancel">取消</button><button type="submit" class="primary">保存</button></div></form>`
     document.body.append(dialog)
     dialog.onclose=()=>dialog.remove()
@@ -86,6 +102,8 @@ export function bindCatalog(container) {
       if (value && value!==title) submit({key,action:'rename',title:value},dialog.querySelector('[type=submit]'))
       else if (value) dialog.close()
     }
+    const feature=dialog.querySelector('.feature')
+    if (feature) feature.onclick=()=>submit({key,action:featured==='true'?'unfeature':'feature'},feature)
     const remove=dialog.querySelector('.remove')
     if (remove) remove.onclick=()=>{
       if (window.confirm('从列表删除「'+title+'」？原文件和实验数据会保留，可在列表底部恢复。'))
@@ -94,36 +112,6 @@ export function bindCatalog(container) {
     dialog.showModal()
     dialog.querySelector('input').select()
   })
-}
-
-export function projectExamples(index) {
-  const order=['circle','vrptw','forecast','inventory','gh400']
-  const removed=[]
-  const rows=index.sources.filter(s=>s.demo).sort((a,b)=>
-    (order.includes(a.id)?order.indexOf(a.id):order.length)-
-    (order.includes(b.id)?order.indexOf(b.id):order.length)
-  ).map(s=>{
-    const key='example:'+s.id
-    const meta=index.catalog?.[key]
-    const title=meta?.title??s.title
-    if (meta?.removed) {
-      if (!meta.purged) removed.push({key,title})
-      return ''
-    }
-    const replay=replayFor(index,s)
-    const info=replay && projectRecord(replay.entry)
-    const note=info ? '实验 · '+info.source+(s.id==='circle'?' · 仅 NumPy':'')+
-      (info.result?' · '+info.result:'') : ''
-    return `<section class="example-row">
-      <span><b>${h(title)}</b>${note?'<small>'+h(note)+'</small>':''}</span>
-      <div class="gallery-actions">
-        ${replay?`<a class="secondary" href="${h(replay.url)}">${h(replay.label)}</a>`:''}
-        <a class="secondary" href="/projects?source=${encodeURIComponent(s.id)}">打开项目</a>
-        ${management(key,title)}
-      </div>
-    </section>`
-  }).join('')
-  return rows+trash(removed)
 }
 
 export function sampleNote(record) {

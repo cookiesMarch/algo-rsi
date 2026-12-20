@@ -1,12 +1,8 @@
 .gallery-feature { background:var(--tint) }
-.gallery-actions { display:flex; gap:8px; flex-wrap:wrap }
-.gallery-actions a { display:inline-flex; align-items:center; text-decoration:none }
-.gallery-actions { align-items:center }
 .catalog-more { font-size:20px; padding:4px 10px; color:var(--muted) }
 .record-item { display:flex; align-items:center; padding-right:12px }
 .record-item .record-row { flex:1; min-width:0; padding-right:8px }
 .record-row > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere }
-.example-row b { overflow-wrap:anywhere }
 .catalog-trash { padding:16px var(--gap); color:var(--muted); font-size:13px }
 .catalog-trash > div,.catalog-dialog form > div { display:flex; align-items:center; gap:10px; margin-top:14px }
 .catalog-trash span { flex:1; overflow-wrap:anywhere }
@@ -14,3 +10,12 @@
 .catalog-dialog .cancel { margin-left:auto }
 .catalog-trash [data-purge],.catalog-dialog .remove { color:#ad2727 }
 .catalog-trash button { flex-shrink:0 }
+
+#featured-projects:empty { display:none }
+#featured-projects h2 { padding:18px var(--gap) 0; font-size:16px }
+.featured-project { display:flex; align-items:center; gap:12px; padding:0 var(--gap) }
+.featured-project + .featured-project { border-top:1px solid var(--line) }
+.featured-project a:first-child { flex:1; padding:16px 0; min-width:0; overflow-wrap:anywhere; text-decoration:none; color:var(--ink) }
+.featured-project small { display:block; color:var(--accent); margin-top:5px }
+.featured-project .secondary { font-size:13px; text-decoration:none }
+.catalog-dialog form > div { flex-wrap:wrap }

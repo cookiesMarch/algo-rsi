@@ -199,6 +199,40 @@ class Projects:
             r.update(stopRequested=True)
         return r
 
+    def original(self, key):
+        if isinstance(key, str) and key in showcase.RANK and not self._journal(key):
+            if self.root.is_symlink() or (self.root / key).is_symlink():
+                raise self.problem(404, "本机项目路径不可用")
+            return showcase.starter(key)
+        return frozen.original(self.folder(key))
+
+    def can_feature(self, key):
+        try:
+            if key == self.active:
+                return False
+            record, files = self.original(key)
+            if record["status"] != "completed":
+                return False
+            meta = frozen.draft(record, files)
+            reuse = meta["reuse"]
+            return (
+                not reuse["legacy"]
+                and not meta["intake"]["environment"].get("error")
+                and type(reuse["limit"]) is int
+                and reuse["limit"] > 0
+                and isinstance(reuse["strategy"], dict)
+            )
+        except (
+            self.problem,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+            AttributeError,
+        ):
+            return False
+
     def summaries(self):
         rows = []
         seen = set()
@@ -221,6 +255,12 @@ class Projects:
                         stat.st_ino,
                         folder.name == self.active,
                     )
+                    if root != public:
+                        for name in ("P00.json", "snapshot.json"):
+                            material = folder / name
+                            if material.exists():
+                                info = material.lstat()
+                                revision += (name, info.st_mtime_ns, info.st_ino)
                     if self.cache.get(folder, (None,))[0] != revision:
                         r = (
                             showcase.load(folder)
@@ -263,6 +303,8 @@ class Projects:
                                             report["candidate"]["score"],
                                         ]
                                     )
+                        if row["status"] == "completed":
+                            row["canFeature"] = self.can_feature(folder.name)
                         self.cache[folder] = (revision, row)
                     rows.append(self.cache[folder][1])
                 except (ValueError, OSError, KeyError, TypeError):
@@ -305,8 +347,7 @@ class Projects:
         )
         check(query.keys() == fields and all(len(v) == 1 for v in query.values()))
         key = query["id"][0]
-        # Only these GETs can address a projection. All writes and snapshot
-        # operations continue to resolve real journals exclusively via folder().
+        # Public version reads never supply the files for a new experiment.
         if (
             path in ("run", "version", "download")
             and key in showcase.RANK
@@ -468,7 +509,7 @@ class Projects:
         if path == "inspect":
             preset = None
             if body.keys() == {"reuse"}:
-                record, files = frozen.original(self.folder(body["reuse"]))
+                record, files = self.original(body["reuse"])
                 meta = frozen.draft(record, files)
             elif body.keys() == {"id"} and body["id"] in self.roots:
                 files = scope.directory(self.roots[body["id"]])
@@ -494,14 +535,14 @@ class Projects:
                 else environment.fixed_seconds(files),
             }
             stored = (
-                local_bks.view(self.app.data, body["reuse"])
-                if "reuse" in body
-                else {}
+                local_bks.view(self.app.data, body["reuse"]) if "reuse" in body else {}
             )
             result["localBks"] = (
                 stored["localBks"]
                 if "localBks" in stored
-                else local_bks.initial(files, meta["config"].get("evaluator", ""), preset)
+                else local_bks.initial(
+                    files, meta["config"].get("evaluator", ""), preset
+                )
             )
             if preset:
                 preset = {k: v for k, v in preset.items() if k != "bks"}
@@ -587,7 +628,13 @@ class Projects:
             optional = (
                 {"approvedDependencies"}
                 if path == "selftest"
-                else {"approvedDependencies", "checkMode", "examples", "inlineConsent", "bks"}
+                else {
+                    "approvedDependencies",
+                    "checkMode",
+                    "examples",
+                    "inlineConsent",
+                    "bks",
+                }
             )
             check(
                 body.keys() - optional == expected
@@ -606,9 +653,13 @@ class Projects:
             config = body["config"]
             if path == "plan":
                 default = draft.imported.get("localBks") if draft.imported else None
-                if default and isinstance(config, dict) and any(
-                    config.get(key) != draft.imported["config"].get(key)
-                    for key in ("evaluator", "development")
+                if (
+                    default
+                    and isinstance(config, dict)
+                    and any(
+                        config.get(key) != draft.imported["config"].get(key)
+                        for key in ("evaluator", "development")
+                    )
                 ):
                     default = None
                 draft.local_reference = (

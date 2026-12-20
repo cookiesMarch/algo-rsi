@@ -27,14 +27,14 @@ def test_research_memory_links_measured_versions_and_leaves_old_reports_alone():
           const rows=versions(record)
           const html=exploration(record,rows,rows.at(-1),'进化树','结果',technical)
           assert.equal([...html.matchAll(/data-explore=/g)].length,4)
-          return html.split('<div class="stories direction-story">')[1]?.split('<div class="stories')[0]
+          assert.ok(html.indexOf('data-panel="tree"')<html.indexOf('id="curve"'))
+          return html.split('data-panel="overview"')[1].split('data-panel="tree"')[0]
         }
         const memory=showReport(base)
-        assert.match(memory,/研究记忆/)
-        assert.match(memory,/开发最佳.*\n.*P01.*P03" data-technical-diff.*目标值 11\.00 → 12\.00/)
-        assert.match(memory,/最近一次未计分.*\n.*data-pick="P02".*&lt;guard&gt;/)
+        assert.doesNotMatch(memory,/研究记忆|最近一次未计分|下一步验证|候选筛选规则|P02/)
+        assert.match(memory,/P01 → P03 · 查看 Diff.*目标值 11\.00 → 12\.00/)
         assert.match(memory,/减少重复计算/)
-        assert.match(memory,/下一步验证.*配对复测/)
+        assert.match(memory,/提高吞吐/)
         assert.match(memory,/&lt;img src=x onerror=alert\(1\)&gt;/)
         assert.match(memory,/&lt;script&gt;x&lt;\/script&gt;/)
         assert.doesNotMatch(memory,/<img|<script|<guard>|91 → 80/)
@@ -48,6 +48,6 @@ def test_research_memory_links_measured_versions_and_leaves_old_reports_alone():
           objective:'totalDistance'},technicalOverview:technical}
         assert.match(showReport(gh,technical),/配送总距离 91 → 80/)
         const legacy={...base,events:events.map(({research,...row})=>row)}
-        assert.equal(showReport(legacy),undefined)
+        assert.doesNotMatch(showReport(legacy),/提高吞吐|研究记忆/)
         assert.deepEqual(researchJournal(versions(legacy)),[])
     """)

@@ -1,8 +1,5 @@
 a.secondary { display:inline-block; border-radius:7px; text-decoration:none; white-space:nowrap }
 a.secondary:hover { background:var(--wash) }
-#examples .example-row > span { flex:1 }
-#examples .example-row + .example-row { border-top:1px solid var(--line) }
-#examples .line { margin:0; padding:18px var(--gap) 0 }
 .picker { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
   gap:0 12px; padding:var(--gap) var(--gap) 0; border-bottom:1px solid var(--line) }
 .picker select { padding:9px; font-size:14px }
@@ -110,8 +107,6 @@ a.secondary:hover { background:var(--wash) }
   #launch .primary { margin-left:auto }
   .picker { gap:0 6px }
   .picker label.drop { padding:9px 8px; font-size:12px }
-  .example-row { flex-wrap:wrap; gap:10px }
-  #examples .example-row > span { flex-basis:100% }
   #studio article { padding:16px 12px }
 }
 .project-links { grid-column:1/-1; display:flex; align-items:center; gap:18px; padding-top:10px; font-size:13px }

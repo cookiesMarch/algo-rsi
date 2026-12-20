@@ -186,5 +186,14 @@ def test_suggested_examples_are_edited_and_explicitly_adopted():
         await assert.rejects(testBeforePlan(container,pair),/busy/)
         await testBeforePlan(container,pair)
         assert.equal(autoCalls,4)
+        const local=[]
+        mountTests(container,{},async data=>{local.push(data); return autoResult})
+        await testBeforePlan(container,undefined,true)
+        await testBeforePlan(container,undefined,true)
+        assert.deepEqual(local,[[]])
+        resetTests(true)
+        autoResult=result
+        await assert.rejects(testBeforePlan(container,undefined,true))
+        assert.deepEqual(local,[[],[]])
         """,
     )

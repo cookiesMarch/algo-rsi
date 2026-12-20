@@ -154,9 +154,10 @@ class Workspace:
                 data = json.load(file)
             if not isinstance(data, dict) or not all(
                 isinstance(v, dict)
-                and v.keys() <= {"title", "removed", "purged"}
+                and v.keys() <= {"title", "removed", "purged", "featured"}
                 and isinstance(v.get("title", ""), str)
                 and isinstance(v.get("removed", False), bool)
+                and isinstance(v.get("featured", False), bool)
                 and isinstance(v.get("purged", False), bool)
                 and (not v.get("purged") or v.get("removed"))
                 for v in data.values()
@@ -178,6 +179,8 @@ class Workspace:
             "delete",
             "restore",
             "purge",
+            "feature",
+            "unfeature",
         ):
             raise Problem(400, "请检查管理操作")
         key = body["key"]
@@ -207,7 +210,16 @@ class Workspace:
             item = data.setdefault(key, {})
             if item.get("purged"):
                 raise Problem(409, "该项已从列表彻底删除")
-            if action == "rename":
+            if action in ("feature", "unfeature"):
+                if (
+                    kind != "project"
+                    or item.get("removed")
+                    or ident == self.projects.active
+                    or not self.projects.can_feature(ident)
+                ):
+                    raise Problem(409, "仅可选择已完成且原始材料完整的实验")
+                item["featured"] = action == "feature"
+            elif action == "rename":
                 title = body["title"]
                 if (
                     not isinstance(title, str)

@@ -42,12 +42,6 @@ export function header(section, status = '') {
   document.title = 'Algo RSI · ' + (status || destinations.find(([key])=>key===section)[1])
 }
 
-function dateLabel(value) {
-  const date = new Date(value)
-  return Number.isFinite(date.getTime()) ?
-    date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : ''
-}
-
 // The old hash URLs still own the catalog and saved upload records.
 export function catalogPage(hash) {
   if (hash==='#history' || hash.startsWith('#run/')) return 'history'
@@ -63,6 +57,7 @@ export function historyList(uploads, registered, statuses) {
   for (const run of uploads.projectRecords ?? []) {
     rows.push({
       key:"project:"+run.id, active:run.id===uploads.otherActive || run.status==="running",
+      canFeature:run.status==='completed' && run.canFeature, published:!!run.featuredRank,
       ...projectRecord(run), rank:run.featuredRank, id:run.id, date:run.createdAt,
       state:statuses[run.status] ?? run.status,
       link:runLink(run.id)
@@ -89,11 +84,12 @@ export function historyList(uploads, registered, statuses) {
       if (!meta.purged) removed.push({key:row.key,title})
       return ''
     }
+    const featured=row.canFeature&&!row.active?(meta?.featured??row.published):undefined
     return `<div class="record-item${row.feature?' gallery-feature':''}">
       <a class="record-row" href="${h(row.link)}">
         <span><b>${h(title)}</b><small>${h(row.source)}${row.result?' · '+h(row.result):' · '+h(row.id.slice(0,8))}</small></span>
-        <time>${h(dateLabel(row.date))}</time><span>${h(row.state)}</span>${icon('jump')}</a>
-      ${row.key?management(row.key,title,row.active):''}</div>`
+        <span class="record-status">${h(row.state)}</span>${icon('jump')}</a>
+      ${row.key?management(row.key,title,row.active,featured):''}</div>`
   }).join('')
   return `<div class="page-title"><h1>实验记录</h1></div>
     <div class="sheet catalog-list">${visible||'<p>还没有实验记录。</p>'}${trash(removed)}</div>`
@@ -289,9 +285,18 @@ export function bindLaunch(plan) {
   if (button && !button.disabled && !launchIssue(plan)) launch={plan,button,key:launchKey(plan)}
 }
 
+export function setLaunchActivity(plan,index) {
+  if (!launch || launch.plan!==plan || launch.key!==launchKey(plan) || launchIssue(plan)) return
+  const busy=!!(index.active || index.otherActive)
+  launch.busy=busy
+  launch.button.disabled=busy
+  const warning=document.querySelector('[data-launch-busy]')
+  if (warning) warning.hidden=!busy
+}
+
 export function authorized(plan,event) {
   const limit=plan?.inputs?.limit??plan?.limit
-  if (plan?.config) return !!launch && launch.plan===plan && !launchIssue(plan) &&
+  if (plan?.config) return !!launch && !launch.busy && launch.plan===plan && !launchIssue(plan) &&
     event?.isTrusted===true && event.type==='click' && event.target===launch.button &&
     launch.button===document.querySelector('[data-act="start"]') && !launch.button.disabled &&
     launch.key===launchKey(plan)

@@ -6,7 +6,6 @@ import {button, details, h, icon, option} from './ui.js'
 import {delivery,diff,evolution,number,singleDataset,statuses,stopReason} from './custom-results.js'
 import {elitePanel, phasedSearch, summary as searchSettings} from './strategy.js'
 import {nodeState, score} from './lineage.js'
-import {projectExamples} from './gallery.js'
 import {studySummary,studyResults,studyBaseline,baselineRoutes,stageTrail,studyScoreLabel,meanGainPct,parentVehicleChanges,stabilityReview} from './gh-results.js'
 
 export {replayFor} from './gallery.js'
@@ -56,11 +55,6 @@ export async function readFolder(items) {
 export function sourcesList(sources) {
   return option('','选择已登记的本地项目','')+
     sources.filter(s=>!s.demo).map(s=>option(s.id,s.title)).join('')
-}
-
-export function examples(index) {
-  const rows=projectExamples(index)
-  return rows ? '<div class="line"><h2>示例项目</h2></div>'+rows : ''
 }
 
 export function fileTree(files) {
@@ -115,13 +109,17 @@ export function guard(name='',mode='',search='') {
     <button type="button" aria-label="移除指标" data-act="remove">${icon('close')}</button></div>`
 }
 
-function info(record,evaluation) {
+function info(record,evaluation,version,check='') {
   if (!evaluation) return ''
   const artifacts=Object.hasOwn(record,'localBks')?
     JSON.parse(JSON.stringify(evaluation.artifacts??{},(key,value)=>legacyBenchmarkField(record,key)?undefined:value)):
     evaluation.artifacts
-  return (evaluation.feedback?`<p class="detail-copy">评测反馈　${h(evaluation.feedback)}</p>`:'')+
-    (Object.keys(artifacts??{}).length ? details('评测明细',artifacts):'')
+  const feedback=evaluation.feedback?`<p class="detail-copy">评测反馈　${h(evaluation.feedback)}</p>`:''
+  const raw=Object.keys(artifacts??{}).length?h(JSON.stringify(artifacts,null,2)):''
+  if (!raw&&!check) return feedback
+  const failed=evaluation.valid===false||evaluation.searchGuard||artifacts?.feasibility?.passed===false
+  return feedback+`<details data-detail-key="evaluation"${failed?' open':''}>
+    <summary>求解结果与约束检查 · ${h(version)}</summary>${check}${raw?`<pre>${raw}</pre>`:''}</details>`
 }
 
 function comparison(before,after,previous,current,study,record) {
@@ -149,9 +147,14 @@ export {confirmation} from './preflight.js'
 
 export function planPage(plan,busy=false) {
   const {baseline}=plan
-  const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(plan,baseline)
+  const detail=plan.study?studyBaseline(plan):comparison(null,baseline,null,'基线',plan.study,plan)+info(plan,baseline,'P00')
   const solution=plan.study?baselineRoutes(plan):versionSolution(plan,{id:'P00',evaluation:baseline})
   return prepared(plan,busy,detail,solution)
+}
+
+// A null pick follows the recorded best, independent of submission or completion order.
+export function inspectionRow(record,rows,pick) {
+  return rows.find(row=>row.id===pick) ?? rows.find(row=>row.id===record.best) ?? rows[0]
 }
 
 export function versions(record) {
@@ -278,19 +281,17 @@ export function outcome(record,rows,row,version,studyState={}) {
       ${record.study&&row.evaluation?.artifacts?.instances?.length?'<button class="link" data-gh-selected>查看本版路线</button>':''}
       ${canDownload?zip(record,row.id,'下载版本'):''}</div>
     ${versionSolution(record,row)}
-    ${phaseNote(record,row)}
-    ${executionNote(row.execution,record.study)}
-    ${full||record.strategy?.qualitySearch&&row.parent?researchDetail(record,row,version):row.hypothesis?`<p>提案思路　${h(row.hypothesis)}</p>`:''}
     ${!record.study&&row.evaluation?.searchGuard?`<p class="warn">搜索硬约束未通过，实测主分 ${number(row.evaluation.searchGuard.observedScore)} 不参与选优。</p>`:''}
     ${reason&&(!record.study||reason!==row.evaluation?.artifacts?.stages?.at(-1)?.reason)?`<p class="detail-copy">${h(reason)}</p>`:''}
     ${record.study?stageTrail(row.evaluation):''}
-    ${candidateCheck(record,row)}
-    ${!record.study||row.evaluation?.valid?comparison(parent?.evaluation,row.evaluation,parent?.id,row.id,record.study,record):''}${record.study?'':info(record,row.evaluation)}
+    ${record.study?candidateCheck(record,row):''}
+    ${!record.study||row.evaluation?.valid?comparison(parent?.evaluation,row.evaluation,parent?.id,row.id,record.study,record):''}${record.study?'':info(record,row.evaluation,row.id,candidateCheck(record,row))}
     ${full&&parent?parentVehicleChanges(record.baseline,parent.evaluation,row.evaluation):''}
     ${version?.diff?`<div id="version-diff" tabindex="-1" aria-label="${h(origin)} · Diff">${diff(version.diff)}</div>`:''}
     ${Object.entries(version?.sources??{}).map(([name,text])=>details('源码　'+name,text)).join('')}
-    ${version?.receipt?details('提案回执',version.receipt):''}
-    ${version?.sha?details('版本 SHA',version.sha):''}
+    ${row.parent||version?.receipt||version?.sha||row.reason||row.execution?
+      researchDetail(record,row,version,phaseNote(record,row)+executionNote(row.execution,record.study)+
+        (version?.sha?details('版本 SHA',version.sha):'')):''}
     </details>
     ${record.strategy?`<details class="archive-inspector"><summary>精英档案</summary>
       ${elitePanel({...record,inputs:record},rows,row.id)}</details>`:''}`

@@ -39,8 +39,14 @@ def test_overview_uses_the_same_frozen_version_in_both_columns(tmp_path):
         const record=JSON.parse(process.env.WALK)
         const rows=versions(record), winner=rows[8]
         const html=outcome(record,rows,winner,{})
-        for (const s of ['+11.39%','+15.29%','−3.90 个百分点','主分 156 → 140','路程 56 → 40','等待 0 → 2','0.25 * depot_distance',
-          '两组各 1 例','推荐 P08','冻结版 P08','同分方案']) assert.ok(html.includes(s),s)
+        for (const s of ['+11.39%','+15.29%','−3.90 个百分点','开发集得分 156 → 140','P05 → P08 · 查看 Diff',
+          '两组各 1 例','推荐 P08','冻结版 P08']) assert.ok(html.includes(s),s)
+        assert.doesNotMatch(html,/0.25 \* depot_distance|预期 · 。/)
+        const detail=outcome(record,rows,winner,JSON.parse(process.env.VERSION))
+        assert.match(detail,/id="version-diff"[^]*0\.25 \* depot_distance/)
+        const cells=detail.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ')
+        for(const s of ['主分 156 140 -16','distance 56 40 -16','waiting 0 2 +2']) assert.ok(cells.includes(s),s)
+        assert.match(programList(record,rows,winner),/data-row="P10"[^]*同分/)
         assert.doesNotMatch(html,/undefined|NaN|Infinity/)
         const table=programList(record,rows,winner,'earliest','branch')
         assert.deepEqual([...table.matchAll(/data-row="(P[0-9]+)"/g)].map(m=>m[1]),['P00','P02','P05','P08'])
@@ -63,7 +69,11 @@ def test_overview_uses_the_same_frozen_version_in_both_columns(tmp_path):
             {generalization:{reason:'invalid',baseline:5,candidate:0}},{baseline:{valid:true,score:0}}])
           assert.doesNotMatch(datasetResults({...files,...edit},best,'开发最佳','待核对'),/泛化差距/)
         """,
-        env=os.environ.copy() | {"WALK": json.dumps(record, ensure_ascii=False)},
+        env=os.environ.copy()
+        | {
+            "WALK": json.dumps(record, ensure_ascii=False),
+            "VERSION": json.dumps(history.select(history.BUNDLED / VRP, record, "P08")),
+        },
     )
 
 

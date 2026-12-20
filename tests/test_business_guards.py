@@ -33,9 +33,10 @@ def render(script):
 def test_same_rule_before_and_after_preflight():
     render("""
         const html=businessGuards(full,meta)
-        const mapping=businessGuards(full,meta,{mappingOnly:true})
-        assert.equal(visible(mapping),'')
-        assert.match(mapping,/保护指标映射/)
+        const mapping=businessGuards(full,meta,{view:'warnings'})
+        assert.equal(mapping,'')
+        assert.doesNotMatch(intakeSummary(meta,full),/保护指标映射/)
+        assert.match(html,/保护指标映射/)
         assert.equal(guardGroups(full,meta).length,1)
         assert.match(visible(html),/搜索与独立复评均要求逐例车次不得超过原始算法/)
         assert.match(visible(html),/6 例/)
@@ -80,7 +81,7 @@ def test_only_holdout_and_no_holdout():
           assert.match(text,/搜索阶段不限制/)
           const noTest={...cfg,test:''}
           assert.match(visible(businessGuards(noTest,meta)),/未生效/)
-          assert.match(visible(businessGuards(noTest,meta,{mappingOnly:true})),/未生效/)
+          assert.match(visible(businessGuards(noTest,meta,{view:'warnings'})),/未生效/)
           assert.doesNotMatch(visible(businessGuards(noTest,meta)),/仅独立复评生效/)
         }
     """)
@@ -93,6 +94,9 @@ def test_no_inferred_index_or_markup_from_keys_or_metadata():
         assert.doesNotMatch(text,/逐例|<img>|undefined/)
         assert.match(visible(text),/vehicles1.*vehicles2.*constructor.*&lt;img&gt;/)
         assert.match(visible(text),/待确认/)
+        const warnings=businessGuards(cfg,meta,{view:'warnings'})
+        assert.match(warnings,/待确认/)
+        assert.doesNotMatch(warnings,/保护指标映射/)
         const dirty=businessGuards(full,{guardDefinitions:{...mapped,z:{...mapped.z,label:'<x>',source:'<y>'}}})
         assert.doesNotMatch(dirty,/<x>|<y>/)
         assert.match(dirty,/&lt;x&gt;.*&lt;y&gt;/s)

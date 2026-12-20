@@ -2,7 +2,7 @@ import {bindCatalog} from './gallery.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,uploadDraft} from './assistant.js'
 import {button, h, icon} from './ui.js'
 import {revealSelection} from './lineage.js'
-import {baselineAside,mountExploration} from './exploration.js'
+import {baselineAside,mountExploration,setExplorationTab} from './exploration.js'
 import {rows, planPage, singleDataset, recommendation, report, statuses, timeline} from './custom-results.js'
 import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,historyList,catalogPage,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure} from './strategy.js'
@@ -363,6 +363,15 @@ async function action(el) {
     fileForm()
     return
   }
+  if (act==='back-story') {
+    setExplorationTab('overview',state.record.id)
+    draw()
+    const target=document.getElementById('story-'+state.pick)?.querySelector('[data-story-step]')??
+      $('article [data-explore="overview"]')
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView({block:'center'})
+    return
+  }
   if (tab || pick) {
     if (pick && state.record?.events.some(e=>e.id===pick && e.detailHash)) {
       state.record=await api('run?id='+encodeURIComponent(state.record.id)+'&pick='+encodeURIComponent(pick))
@@ -375,8 +384,16 @@ async function action(el) {
       const inspector=$('article .version-inspector')
       if (inspector) {
         inspector.open=true
-        inspector.querySelector('summary').focus({preventScroll:true})
-        inspector.scrollIntoView({block:'start'})
+        const anchor=inspector.querySelector('summary')
+        if (el.hasAttribute('data-technical-diff')) {
+          const diff=inspector.querySelector('#version-diff')
+          const insert=diff??anchor
+          insert.insertAdjacentHTML(diff?'beforebegin':'afterend',
+            '<button type="button" class="link" data-act="back-story">← 返回 AI 概述</button>')
+        }
+        const target=inspector.querySelector('[data-act="back-story"]')??anchor
+        target.focus({preventScroll:true})
+        target.scrollIntoView({block:'start'})
       }
     }
     if (tab) $('article').scrollTop = 0
