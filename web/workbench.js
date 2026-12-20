@@ -3,10 +3,10 @@ import {phasedSearch,strategyInput} from './strategy.js'
 import {baselineReport,confirmation,problemPresentation} from './preflight.js'
 import {studyBaseline} from './gh-results.js'
 import {details, h, icon} from './ui.js'
-import {archive, projectExamples, projectRecord, runLink} from './gallery.js'
+import {management, trash, projectRecord, runLink} from './gallery.js'
 
 const destinations = [
-  ['new','新建实验'], ['history','实验记录'], ['examples','示例项目']
+  ['new','新建实验'], ['history','实验记录']
 ]
 
 export function header(section, status = '') {
@@ -29,8 +29,11 @@ export function header(section, status = '') {
     toggle.textContent=(folded?'展开':'收起')+sidebar
     toggle.setAttribute('aria-expanded',String(!folded))
   }
-  toggle.onclick=()=>syncToggle(studio.classList.toggle('folded'))
-  syncToggle(studio.classList.contains('folded'))
+  toggle.hidden=!studio
+  if (studio) {
+    toggle.onclick=()=>syncToggle(studio.classList.toggle('folded'))
+    syncToggle(studio.classList.contains('folded'))
+  }
   for (const link of bar.querySelectorAll('[data-page]')) {
     if (link.dataset.page===section) link.setAttribute('aria-current','page')
     else link.removeAttribute('aria-current')
@@ -47,19 +50,19 @@ function dateLabel(value) {
 
 // The old hash URLs still own the catalog and saved upload records.
 export function catalogPage(hash) {
-  if (hash==='#examples') return 'examples'
   if (hash==='#history' || hash.startsWith('#run/')) return 'history'
   return null
 }
 
 export function historyList(uploads, registered, statuses) {
   const rows = uploads.records.map(row=>({
-    title:row.goal, id:row.id, date:row.createdAt, source:row.baselineOnly?'仅基线':row.mode==='qoder'?'Qoder':'Codex',
+    key:"upload:"+row.id, active:row.id===uploads.active, title:row.goal, id:row.id, date:row.createdAt, source:row.baselineOnly?'仅基线':row.mode==='qoder'?'Qoder':'Codex',
     state:row.id===uploads.active?'运行中':statuses[row.status] ?? row.status,
     link:'#run/'+encodeURIComponent(row.id)
   }))
   for (const run of uploads.projectRecords ?? []) {
     rows.push({
+      key:"project:"+run.id, active:run.id===uploads.otherActive || run.status==="running",
       ...projectRecord(run), rank:run.featuredRank, id:run.id, date:run.createdAt,
       state:statuses[run.status] ?? run.status,
       link:runLink(run.id)
@@ -67,36 +70,33 @@ export function historyList(uploads, registered, statuses) {
   }
   for (const key of registered?.records ?? []) {
     const meta=registered.history[key]
+    if (key==='demo' && meta.runId==='ee2b14c40e544a08878181a7700909fb') continue
     const project=registered.projects.find(p=>p.id===meta.scenario)
     rows.push({
-      title:project?.title ?? meta.scenario ?? '本地项目', id:meta.runId, date:meta.createdAt,
+      key:key==='demo'?null:'legacy:'+key, active:key===registered.active, title:project?.title ?? meta.scenario ?? '本地项目', id:meta.runId, date:meta.createdAt,
       source:meta.mode==='fixture'?'固定样例':'Codex',
-      state:key===registered.active?'运行中':key==='demo'?'随附回放':'历史记录',
-      archive:key==='demo' && meta.runId==='ee2b14c40e544a08878181a7700909fb',
+      state:key===registered.active?'运行中':'历史记录',
       link:'/examples?record='+encodeURIComponent(key)
     })
   }
   rows.sort((a,b)=>(a.rank??Infinity)-(b.rank??Infinity) || Number(Boolean(b.feature))-Number(Boolean(a.feature)) ||
     (Date.parse(b.date)||0)-(Date.parse(a.date)||0))
-  const show=row=>`<a class="record-row${row.feature?' gallery-feature':''}" href="${h(row.link)}">
-    <span><b>${h(row.title)}</b><small>${h(row.source)}${row.result?' · '+h(row.result):' · '+h(row.id.slice(0,8))}</small></span>
-    <time>${h(dateLabel(row.date))}</time><span>${h(row.state)}</span>${icon('jump')}</a>`
+  const removed=[]
+  const visible=rows.filter(row=>!row.archive).map(row=>{
+    const meta=row.key && uploads.catalog?.[row.key]
+    const title=meta?.title??row.title
+    if (meta?.removed && !row.active) {
+      removed.push({key:row.key,title})
+      return ''
+    }
+    return `<div class="record-item${row.feature?' gallery-feature':''}">
+      <a class="record-row" href="${h(row.link)}">
+        <span><b>${h(title)}</b><small>${h(row.source)}${row.result?' · '+h(row.result):' · '+h(row.id.slice(0,8))}</small></span>
+        <time>${h(dateLabel(row.date))}</time><span>${h(row.state)}</span>${icon('jump')}</a>
+      ${row.key?management(row.key,title,row.active):''}</div>`
+  }).join('')
   return `<div class="page-title"><h1>实验记录</h1></div>
-    <div class="sheet catalog-list">${rows.filter(row=>!row.archive).map(show).join('')}
-      ${archive(rows.filter(row=>row.archive).map(show).join(''))}
-      ${rows.length?'':'<p>还没有实验记录。</p>'}</div>`
-}
-
-export function exampleList(registered, sources=[], records=[]) {
-  const projects = registered?.projects ?? []
-  return `<div class="page-title"><h1>示例项目</h1></div>
-    <div class="sheet catalog-list">
-      ${projectExamples({sources,records})}
-      ${archive(projects.map(p=>`<section class="example-row">
-        <span><b>${h(p.title)}</b><small>${h(p.goal)}</small></span>
-        <a class="secondary" href="/examples?project=${encodeURIComponent(p.id)}">打开项目</a>
-      </section>`).join(''))}
-    </div>`
+    <div class="sheet catalog-list">${visible||'<p>还没有实验记录。</p>'}${trash(removed)}</div>`
 }
 
 // Both import forms use one explicit confirmation for the measured plan.

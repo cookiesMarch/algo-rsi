@@ -1,3 +1,4 @@
+import {bindCatalog} from './gallery.js'
 import {reportProject,reportIssue,syncIntake,metricName,scoreRule} from './intake.js'
 import {mountTests,offerTests,resetTests,selftestGateMessage,testExamples,testReport,testsRunning} from './selftest.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,loadDraft} from './assistant.js'
@@ -496,6 +497,7 @@ async function inspect(id,items) {
   $('#replay').hidden=true
   $('#examples').hidden=false
   $('#source option[data-local]')?.remove()
+  $('#source').hidden=$('#source').options.length===1 && !items && !id
   const source=state.index.sources.find(s=>s.id===id)
   if (id && !source) throw Error('没有找到此项目，请重新选择')
   if (!id && !items) return
@@ -520,6 +522,12 @@ async function inspect(id,items) {
     $('#source').add(label)
     label.selected=true
   } else {
+    if (source.demo) {
+      const name=state.index.catalog?.['example:'+id]?.title??source.title
+      const label=new Option(name,id)
+      label.dataset.local=''
+      $('#source').add(label)
+    }
     $('#source').value=id
     const replay=source.demo && replayFor(state.index,source)
     if (replay) {
@@ -1065,6 +1073,7 @@ task(async()=>{
   $('.page-title').insertAdjacentHTML('afterend',steps(0,[0],'导入并核对项目后可执行预检。进化需另行授权。'))
   $('#source').innerHTML=sourcesList(index.sources)
   $('#examples').innerHTML=examples(index)
+  bindCatalog($('#examples'))
   $('#environment').hidden=index.available
   configure(index.search)
   $('#page').hidden=false

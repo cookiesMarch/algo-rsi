@@ -1,6 +1,15 @@
 .gallery-feature { background:var(--tint) }
 .gallery-actions { display:flex; gap:8px; flex-wrap:wrap }
 .gallery-actions a { display:inline-flex; align-items:center; text-decoration:none }
-.gallery-archive > summary { padding:16px var(--gap); color:var(--muted); font-size:13px }
-.gallery-archive[open] > summary,.gallery-archive > .record-row:not(:last-child),
-.gallery-archive > .example-row:not(:last-child) { border-bottom:1px solid var(--line) }
+.gallery-actions { align-items:center }
+.catalog-more { font-size:20px; padding:4px 10px; color:var(--muted) }
+.record-item { display:flex; align-items:center; padding-right:12px }
+.record-item .record-row { flex:1; min-width:0; padding-right:8px }
+.record-row > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere }
+.example-row b { overflow-wrap:anywhere }
+.catalog-trash { padding:16px var(--gap); color:var(--muted); font-size:13px }
+.catalog-trash > div,.catalog-dialog form > div { display:flex; align-items:center; gap:10px; margin-top:14px }
+.catalog-trash span { flex:1; overflow-wrap:anywhere }
+.catalog-dialog input { display:block; margin-top:8px; width:100% }
+.catalog-dialog .cancel { margin-left:auto }
+.catalog-dialog .remove { color:#ad2727 }

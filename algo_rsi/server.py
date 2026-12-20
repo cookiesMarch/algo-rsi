@@ -4,8 +4,10 @@ import argparse
 import fcntl
 import json
 import mimetypes
+import os
 import re
 import signal
+import stat
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -21,6 +23,7 @@ from algo_rsi.assistant import Assistant
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
 from algo_rsi.custom.workspace import Uploads
 from algo_rsi.delivery import Trials
+from algo_rsi.experiment.records import encode, save
 from algo_rsi.limits import MAX_ATTEMPTS, MAX_SEARCH_CALLS, MAX_SOURCE_BYTES
 from algo_rsi.problems import catalog, parse_dataset
 from algo_rsi.projects.workspace import Projects
@@ -139,13 +142,101 @@ class Workspace:
                 result[folder.name] = folder
         return result
 
+    def catalog_entries(self, *, strict=False):
+        # Display metadata must never block the original journals or enter a draft.
+        try:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(self.data / "catalog.json", flags)
+            with os.fdopen(fd, "rb") as file:
+                info = os.fstat(file.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
+                    raise ValueError
+                data = json.load(file)
+            if not isinstance(data, dict) or not all(
+                isinstance(v, dict)
+                and v.keys() <= {"title", "removed"}
+                and isinstance(v.get("title", ""), str)
+                and isinstance(v.get("removed", False), bool)
+                for v in data.values()
+            ):
+                raise ValueError
+            return data
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError):
+            if strict:
+                raise Problem(409, "请检查本机目录设置") from None
+            return {}
+
+    def manage_catalog(self, body):
+        action = body.get("action")
+        fields = {"key", "action"} | ({"title"} if action == "rename" else set())
+        if body.keys() != fields or action not in ("rename", "delete", "restore"):
+            raise Problem(400, "请检查管理操作")
+        key = body["key"]
+        if not isinstance(key, str) or ":" not in key:
+            raise Problem(400, "请检查记录编号")
+        kind, ident = key.split(":", 1)
+        if kind == "example":
+            found = any(s["demo"] and s["id"] == ident for s in self.projects.sources)
+        elif kind == "project":
+            found = any(r["id"] == ident for r in self.projects.summaries())
+        elif kind == "upload":
+            rows = self.uploads.read("/api/custom/state", {})["records"]
+            found = any(r["id"] == ident for r in rows)
+        else:
+            found = kind == "legacy" and ident != "demo" and ident in self.folders()
+        if not found:
+            raise Problem(404, "没有这条记录")
+        with self.guard:
+            active = {
+                "project": self.projects.active,
+                "upload": self.uploads.active,
+                "legacy": self.active,
+            }
+            if action == "delete" and ident == active.get(kind):
+                raise Problem(409, "实验运行中，结束后才能删除")
+            data = self.catalog_entries(strict=True)
+            item = data.setdefault(key, {})
+            if action == "rename":
+                title = body["title"]
+                if (
+                    not isinstance(title, str)
+                    or not title.isprintable()
+                    or not 1 <= len(title.strip()) <= 120
+                ):
+                    raise Problem(400, "请输入 1 至 120 个可显示字符")
+                item["title"] = title.strip()
+            elif action == "delete":
+                item["removed"] = True
+            else:
+                item.pop("removed", None)
+            if not item:
+                del data[key]
+            if len(encode(data)) > 4 * 1024 * 1024:
+                raise Problem(409, "本机目录设置已满")
+            save(self.data / "catalog.json", data)
+            return {"ok": True}
+
     def read(self, path: str, query: dict[str, list[str]]) -> dict:
         if path.startswith("/api/projects/"):
-            return self.projects.read(path.removeprefix("/api/projects/"), query)
+            result = self.projects.read(path.removeprefix("/api/projects/"), query)
+            if path == "/api/projects/state":
+                return result | {"catalog": self.catalog_entries()}
+            if path == "/api/projects/run":
+                label = (
+                    self.catalog_entries()
+                    .get("project:" + result["id"], {})
+                    .get("title")
+                )
+                if label:
+                    return result | {"displayTitle": label}
+            return result
         if path.startswith("/api/custom/"):
             result = self.uploads.read(path, query)
             if path == "/api/custom/state":
                 result["otherActive"] = self.active or self.projects.active
+                result["catalog"] = self.catalog_entries()
                 result["projectSources"] = self.projects.sources
                 result["projectRecords"] = self.projects.summaries()
                 result["limits"] = LIMITS
@@ -201,6 +292,8 @@ class Workspace:
             raise Problem(404, "没有这份记录")
 
     def write(self, path: str, body: dict) -> dict:
+        if path == "/api/catalog":
+            return self.manage_catalog(body)
         if path == "/api/datasets/split":
             if (
                 body.keys() != {"format", "text", "count", "upload"}
@@ -410,18 +503,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "GET":
             if url.path == "/favicon.ico":
                 return self.respond(204, b"", "image/x-icon")
+            query = parse_qs(url.query)
+            # Keep bookmarked runs and project links, without a second gallery.
+            legacy = "record" in query or "project" in query
             asset = {
                 "/": "custom.html",
-                "/examples": "index.html",
+                "/examples": "index.html" if legacy else "projects.html",
+                "/index.html": "index.html" if legacy else "projects.html",
                 "/projects": "projects.html",
             }.get(url.path, url.path.removeprefix("/"))
             if asset in ASSETS:
                 return self.respond(
                     200,
                     (WEB / asset).read_bytes(),
-                    "text/plain" if asset.endswith(".md") else mimetypes.guess_type(asset)[0],
+                    "text/plain"
+                    if asset.endswith(".md")
+                    else mimetypes.guess_type(asset)[0],
                 )
-            result = app.read(url.path, parse_qs(url.query))
+            result = app.read(url.path, query)
             if url.path in ("/api/projects/download", "/api/projects/template"):
                 return self.respond(200, result, "application/zip")
             return self.respond(200, result)

@@ -140,7 +140,7 @@ uv run --frozen python -m algo_rsi.server --port 8815 \
 ## 复核
 
 - [五分钟演示与故障预案](docs/final-demo/demo.md) · [十个技术问答](docs/final-demo/demo-qa.md) · [系统架构](docs/final-demo/architecture.md)
-- [示例项目](http://127.0.0.1:8812/#examples)保留单机排程和 VRPTW 示例。该页可用固定样例做工程验证，[实验记录](http://127.0.0.1:8812/#history)另有[配送真实记录](evidence/demo/README.md)。
+- [新建实验](http://127.0.0.1:8812/projects)集中展示示例。「查看实验」打开已有结果，不会调用模型。示例与[实验记录](http://127.0.0.1:8812/#history)可用行末菜单重命名、删除和恢复。操作只改变本机工作台列表，保留原文件与历史链接。
 - [本地项目接入](docs/final-demo/platform.md) · [操作说明](docs/final-demo/workspace.md)
 
 提交前运行 `sh scripts/check.sh`。迁移专项对照另运行 `uv run --frozen pytest -qs tests/test_baseline/legacy_parity.py`。

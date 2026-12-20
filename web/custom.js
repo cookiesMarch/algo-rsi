@@ -1,9 +1,10 @@
+import {bindCatalog} from './gallery.js'
 import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,uploadDraft} from './assistant.js'
 import {button, h, icon} from './ui.js'
 import {revealSelection} from './lineage.js'
 import {baselineAside,mountExploration} from './exploration.js'
 import {rows, planPage, singleDataset, recommendation, report, statuses, timeline} from './custom-results.js'
-import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,historyList,exampleList,catalogPage,frozenDefinition,frozenBaseline} from './workbench.js'
+import {splitOptions,splitDataset,authorization,authorized,budget,grant,preflightError,remember,showStep,steps,header,historyList,catalogPage,frozenDefinition,frozenBaseline} from './workbench.js'
 import {configure} from './strategy.js'
 
 const $=s=>document.querySelector(s)
@@ -211,10 +212,8 @@ function draw() {
   form.hidden=catalog || workspace
   $('#studio').hidden=!workspace
   if (catalog) {
-    $('#catalog').innerHTML=page==='history'?
-      historyList(state.index,state.registered,statuses):
-      exampleList(state.registered,state.index.projectSources,state.index.projectRecords)
-    if (!state.registered) $('#catalog').insertAdjacentHTML('beforeend','<p>无法读取示例项目，请刷新重试。</p>')
+    $('#catalog').innerHTML=historyList(state.index,state.registered,statuses)
+    if (!state.registered) $('#catalog').insertAdjacentHTML('beforeend','<p>部分历史记录读取失败，请刷新重试。</p>')
   }
   if (!workspace) return
   $('#studio').classList.toggle('baseline',!record)
@@ -333,7 +332,7 @@ async function refresh() {
   const next = await api('state')
   const registered = !record && state.page==='history' ?
     await fetch('/api/state').then(r=>r.ok?r.json():null).catch(()=>null) : state.registered
-  const changed = registered?.active!==state.registered?.active ||
+  const changed = JSON.stringify(next.catalog)!==JSON.stringify(index.catalog) || registered?.active!==state.registered?.active ||
     JSON.stringify(registered?.records)!==JSON.stringify(state.registered?.records)
   const revision = data=>data.records.find(row=>row.id===record?.id)?.revision
   const dirty = record?.status==='running' &&
@@ -545,6 +544,7 @@ form.addEventListener('input',e=>{
 document.addEventListener('toggle',e=>{if(e.target.id==='curve' && e.target.open)revealSelection()},true)
 $('.page-title').insertAdjacentHTML('afterend',steps(0))
 fileForm()
+bindCatalog($('#catalog'))
 if (!catalogPage(location.hash)) location.replace('/projects')
 else task(async()=>{
   state.index = await api('state')

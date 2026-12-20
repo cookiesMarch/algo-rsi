@@ -84,21 +84,18 @@ def test_lineage_records_only_actual_edges_and_direction():
 
 def test_old_single_file_tree_and_project_history():
     node(r"""
-        import {historyList, exampleList, catalogPage} from './web/workbench.js'
+        import {historyList, catalogPage} from './web/workbench.js'
         import {report, statuses} from './web/custom-results.js'
-        const sources=[{demo:true,title:'例子',description:'Demo',id:'demo'},{demo:false,title:'本地',id:'hidden'}]
         const uploads={records:[],projectRecords:[{id:'abc',mode:'offline',title:'回放',status:'completed'}]}
         assert.equal(catalogPage(''),null)
         assert.equal(catalogPage('#new'),null)
-        assert.equal(catalogPage('#examples'),'examples')
+        assert.equal(catalogPage('#examples'),null)
         assert.equal(catalogPage('#history'),'history')
         assert.equal(catalogPage('#run/'+'a'.repeat(32)),'history')
         const old = historyList({records:[{id:'a'.repeat(32),goal:'旧记录'}]}, {}, statuses)
         assert.ok(old.includes('#run/'+'a'.repeat(32)))
-        assert.match(exampleList({},sources),/projects\?source=demo/)
-        assert.doesNotMatch(exampleList({},sources),/hidden/)
         const html=historyList(uploads,{},statuses)
-        assert.match(html,/离线回放/)
+        assert.match(html,/预设提案/)
         assert.match(html,/projects\?run=abc/)
         const record={inputs:{goal:'goal',direction:'min',algorithm:'base'},baseline:{valid:true,score:5},
           status:'completed',count:1,best:'P00',events:[{id:'P01',phase:'started',parent:'P00'},

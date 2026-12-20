@@ -32,7 +32,7 @@ async function api(path, body) {
 }
 
 function header(ctx) {
-  if (!state.record) return renderHeader('examples')
+  if (!state.record) return renderHeader('new')
   const source = ctx.exp.mode === 'fixture' ? '工程样例' : '真实 Codex'
   const mode = ctx.live && !state.record.readOnly ? '实时运行' : '历史回放'
   renderHeader('history', source + ' · ' + mode)
@@ -463,7 +463,7 @@ async function poll(onFocus = false) {
 }
 
 task(async () => {
-  renderHeader('examples')
+  renderHeader('new')
   state.index = await api('state')
   await route()
 })

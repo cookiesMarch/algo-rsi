@@ -54,16 +54,13 @@ export async function readFolder(items) {
 }
 
 export function sourcesList(sources) {
-  return option('','选择示例或已登记的本地项目','')+
-    [true,false].map(demo=>{
-      const items=sources.filter(s=>s.demo===demo)
-      return items.length ? `<optgroup label="${demo?'示例项目':'已登记目录'}">
-        ${items.map(s=>option(s.id,s.demo && s.id==='gh400'?'限时求解 · '+s.title:s.title)).join('')}</optgroup>` : ''
-    }).join('')
+  return option('','选择已登记的本地项目','')+
+    sources.filter(s=>!s.demo).map(s=>option(s.id,s.title)).join('')
 }
 
 export function examples(index) {
-  return `<div class="line"><h2>示例项目</h2></div>`+projectExamples(index)
+  const rows=projectExamples(index)
+  return rows ? '<div class="line"><h2>示例项目</h2></div>'+rows : ''
 }
 
 export function fileTree(files) {

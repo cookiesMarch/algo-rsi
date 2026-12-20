@@ -28,6 +28,8 @@ def api(repo):
                 headers.setdefault("Content-Type", "application/json")
                 client.request("POST", path, json.dumps(payload), headers=headers)
             response = client.getresponse()
+            if response.getheader("Content-Type", "").startswith("text/html"):
+                return response.status, response.read()
             return response.status, json.loads(response.read())
 
         try:
@@ -322,3 +324,14 @@ def test_explicit_attempt_policy_and_shared_bounds(api):
     for bad_policy in ("legacy", "", None, True):
         assert api("/api/plan", dict(plan, policy=bad_policy))[0] == 400
     assert api("/api/plan", dict(plan, mode="fixture", limit=2))[0] == 400
+
+
+def test_examples_move_to_new_experiment_without_breaking_old_urls(api):
+    assert api("/examples") == api("/projects")
+    for url in (
+        "/examples?record=demo",
+        "/index.html?from=history&record=" + "a" * 32,
+        "/examples?project=scheduling",
+    ):
+        status, body = api(url)
+        assert status == 200 and b"app.js" in body
