@@ -9,6 +9,59 @@ const destinations = [
   ['new','新建实验'], ['history','实验记录']
 ]
 
+async function globalSettings() {
+  const dialog=document.createElement('dialog')
+  dialog.id='global-limits'
+  dialog.setAttribute('aria-labelledby','limits-heading')
+  dialog.innerHTML=`<form>
+    <h2 id="limits-heading">全局设置</h2>
+    <div data-fields></div>
+    <p role="status">正在读取…</p>
+    <div class="actions"><button type="button" class="secondary">取消</button>
+      <button type="submit" class="primary" disabled>保存</button></div>
+  </form>`
+  const form=dialog.querySelector('form')
+  const status=dialog.querySelector('[role="status"]')
+  const save=form.querySelector('[type="submit"]')
+  form.querySelector('[type="button"]').onclick=()=>dialog.close()
+  dialog.onclose=()=>dialog.remove()
+  document.body.append(dialog)
+  dialog.showModal()
+  async function request(values) {
+    const response=await fetch('/api/concurrency', values ? {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)
+    } : {cache:'no-store'})
+    if (!response.headers.get('content-type')?.includes('application/json')) throw Error('请检查工作台服务版本')
+    const data=await response.json()
+    if (!response.ok) throw Error(data.error||'无法读取并发设置')
+    return data
+  }
+  const fields=[
+    ['experiments','同时运行的实验数'],
+    ['proposals','同时生成的提案数'],
+    ['solves','同时求解的候选版本数']
+  ]
+  try {
+    const {limits,maximum}=await request()
+    if (!dialog.open) return
+    form.querySelector('[data-fields]').innerHTML=fields.map(([key,label])=>
+      `<label>${label}<input type="number" name="${key}" value="${h(limits[key])}" min="1" max="${h(maximum[key])}" required></label>`
+    ).join('')
+    status.textContent='所有实验共用这些上限。调低上限不会中断已开始的任务。'
+    save.disabled=false
+  } catch (e) { status.textContent=e.message }
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    if (save.disabled) return
+    save.disabled=true
+    try {
+      const data=await request(Object.fromEntries(fields.map(([key])=>[key,form.elements[key].valueAsNumber])))
+      document.dispatchEvent(new CustomEvent('limits-changed',{detail:data}))
+      dialog.close()
+    } catch (e) { status.textContent=e.message; save.disabled=false }
+  }
+}
+
 export function header(section, status = '') {
   const bar = document.querySelector('#bar')
   if (!bar.querySelector('.primary-nav')) {
@@ -20,7 +73,9 @@ export function header(section, status = '') {
       <div class="primary-nav" role="navigation" aria-label="主导航">
         ${destinations.map(([key,label])=>`<a href="${key==='new'?'/projects':'/#'+key}" data-page="${key}">${label}</a>`).join('')}
       </div><span class="mode"></span>
+      <button type="button" id="concurrency-settings" aria-haspopup="dialog">全局设置</button>
       <button type="button" id="copilot-toggle" aria-expanded="true" aria-controls="run"></button>`
+    bar.querySelector('#concurrency-settings')?.addEventListener('click',globalSettings)
   }
   const toggle=bar.querySelector('#copilot-toggle')
   const studio=document.querySelector('#studio')
@@ -287,11 +342,17 @@ export function bindLaunch(plan) {
 
 export function setLaunchActivity(plan,index) {
   if (!launch || launch.plan!==plan || launch.key!==launchKey(plan) || launchIssue(plan)) return
-  const busy=!!(index.active || index.otherActive)
+  const cap=index.limits?.experiments
+  const count=index.activeIds?.length
+  const busy=!!index.otherActive || (cap && count!=null ? count>=cap : !!index.active)
   launch.busy=busy
   launch.button.disabled=busy
   const warning=document.querySelector('[data-launch-busy]')
-  if (warning) warning.hidden=!busy
+  if (warning) {
+    warning.hidden=!busy
+    if (busy && cap) warning.textContent=index.otherActive?'其他工作模式正在运行实验。':
+      '并行实验已达上限（'+count+'/'+cap+'），可在全局设置调整。'
+  }
 }
 
 export function authorized(plan,event) {

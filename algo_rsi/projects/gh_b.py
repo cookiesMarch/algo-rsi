@@ -12,6 +12,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
+from algo_rsi import cancellation
 from algo_rsi.experiment.records import digest
 from algo_rsi.projects import batch, scope
 from algo_rsi.projects.scope import check
@@ -418,7 +419,11 @@ def _measure(
     start = monotonic()
     solve = run or _run
     with ThreadPoolExecutor(max_workers=SPEC["workers"]) as pool:
-        rows = list(pool.map(lambda case: solve(case, source, deadline), cases))
+        rows = list(
+            pool.map(
+                cancellation.inherit(lambda case: solve(case, source, deadline)), cases
+            )
+        )
     return _result(
         rows,
         round(monotonic() - start, 6),

@@ -11,7 +11,7 @@ from time import monotonic
 
 from openevolve.config import PromptConfig
 
-from algo_rsi import feasibility, proposal_context
+from algo_rsi import concurrency, feasibility, proposal_context
 from algo_rsi.agent import routing
 from algo_rsi.agent.provider import ProposalProvider, matches_model
 from algo_rsi.custom.audit import (
@@ -485,6 +485,7 @@ class Trial:
         record,
         provider: routing.Providers | ProposalProvider | None,
     ):
+        self.resource_root = None
         self.folder = folder
         self.files = files
         self.record = record
@@ -718,13 +719,11 @@ class Trial:
                     else {}
                 ),
                 **(
-                    {
-                        "journal": str(self.folder.resolve()),
-                        "evaluationLease": str(path / "grant.json"),
-                    }
-                    if slots
+                    {"journal": str(self.folder.resolve())}
+                    if slots or self.resource_root
                     else {}
                 ),
+                **({"evaluationLease": str(path / "grant.json")} if slots else {}),
                 **(
                     {"searchClock": slots.clock}
                     if slots and "solveSlots" in record
@@ -740,6 +739,11 @@ class Trial:
                         or self.cfg.get("solverSeconds")
                         or timed.matches(self.files, self.cfg)
                     )
+                    else {}
+                ),
+                **(
+                    {"resourceRoot": str(self.resource_root)}
+                    if self.resource_root
                     else {}
                 ),
                 "parentSources": previous["sources"],
@@ -770,13 +774,17 @@ class Trial:
             )
         check(type(receipt["elapsed_ms"]) is int and receipt["elapsed_ms"] >= 0)
 
-    def deadline_event(self, start, previous, prompt, receipt, elites):
+    def deadline_event(
+        self, start, previous, prompt, receipt, elites, *, cancelled=False
+    ):
         if receipt is not None:
             self.check_receipt(start, prompt, receipt)
         return start | {
             "phase": "finished",
-            "verdict": "deadline",
-            "reason": "本机达到搜索时限，末轮计入调用预算",
+            "verdict": "cancelled" if cancelled else "deadline",
+            "reason": "手动停止，已发出的请求计入预算"
+            if cancelled
+            else "本机达到搜索时限，末轮计入调用预算",
             "hypothesis": "",
             "evaluation": None,
             "best": self.best,
@@ -1119,7 +1127,13 @@ class Trial:
                         if not ending and deadline is not None:
                             remaining = deadline - monotonic()
                             if remaining <= worker.NATIVE_RESERVE + 1:
-                                await asyncio.sleep(max(0, remaining))
+                                while (
+                                    monotonic() < deadline
+                                    and not (self.folder / "stop.request").exists()
+                                ):
+                                    await asyncio.sleep(
+                                        min(0.1, max(0, deadline - monotonic()))
+                                    )
                                 self.elapsed = monotonic() - clock
                                 ending = "time"
                         if ending or not admit(start):
@@ -1177,6 +1191,11 @@ class Trial:
                                     )
                             if lane is not None and (path / "receipt.json").is_file():
                                 lane.consume_receipt(path / "receipt.json")
+                            if (path / "unsent.json").exists():
+                                record["events"].pop()
+                                self.elapsed = monotonic() - clock
+                                ending = "manual"
+                                break
                             if (path / "nativeUnavailable.json").is_file():
                                 raise gh_native.RunnerUnavailable(
                                     "GH1000 专用隔离运行环境已中断"
@@ -1185,7 +1204,17 @@ class Trial:
                                 deadline is not None
                                 and (path / "nativeCutoff.json").is_file()
                             ):
-                                await asyncio.sleep(max(0, deadline - monotonic()))
+                                while (
+                                    monotonic() < deadline
+                                    and not (self.folder / "stop.request").exists()
+                                ):
+                                    await asyncio.sleep(
+                                        min(0.1, max(0, deadline - monotonic()))
+                                    )
+                                if monotonic() < deadline:
+                                    record["events"].pop()
+                                    ending = "manual"
+                                    break
                             if deadline is not None and monotonic() >= deadline:
                                 if (
                                     gh_study.alns(self.native_study)
@@ -1218,6 +1247,26 @@ class Trial:
                                 history.store(self.folder, record)
                                 ending = "time"
                                 break
+                            if (path / "cancelled.json").exists():
+                                check((self.folder / "stop.request").exists())
+                                receipt = (
+                                    history.raw(path, "receipt.json")
+                                    if (path / "receipt.json").exists()
+                                    else None
+                                )
+                                event = self.deadline_event(
+                                    start,
+                                    previous,
+                                    prompt,
+                                    receipt,
+                                    record["elites"],
+                                    cancelled=True,
+                                )
+                                self.elapsed = monotonic() - clock
+                                record["events"][-1] = event | {"elapsed": self.elapsed}
+                                history.store(self.folder, record)
+                                ending = "manual"
+                                break
                             receipt = history.raw(path, "receipt.json")
                             measured = (
                                 history.raw(path, "evaluation.json")
@@ -1243,7 +1292,15 @@ class Trial:
         if lane is not None:
             lane.drain()
             await lane.wait_drained(own_block=self.block)
-        self.decide(ending)
+        root = (
+            self.resource_root
+            if search_status(ending) == "completed"
+            and self.best != "P00"
+            and self.cfg["test"]
+            else None
+        )
+        with concurrency.slot(root, "solves"):
+            self.decide(ending)
 
     def deadline_reached(self):
         events = self.record["events"]
@@ -1382,7 +1439,21 @@ class Trial:
                 previous, files, start, prompt = self.request(i)
                 start["at"] = event["at"]
                 receipt = history.select(self.folder, record, start["id"])["receipt"]
-                if event["verdict"] == "deadline":
+                if event["verdict"] == "cancelled":
+                    check(
+                        requested
+                        and i == len(record["events"])
+                        and record["stopReason"] == "manual"
+                    )
+                    rebuilt = self.deadline_event(
+                        start,
+                        previous,
+                        prompt,
+                        receipt,
+                        self.search.selection()[1],
+                        cancelled=True,
+                    )
+                elif event["verdict"] == "deadline":
                     check(
                         (self.native or self.continuous)
                         and record["strategy"]["seconds"] > 0

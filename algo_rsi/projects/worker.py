@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 
+from algo_rsi import cancellation, concurrency
 from algo_rsi.agent import routing
 from algo_rsi.agent.codex import CodexAgent
 from algo_rsi.agent.provider import ProposalProvider, check_model_text
@@ -367,6 +368,37 @@ class Client:
                     "提案上下文与授权摘要不一致",
                 )
         path = self.folder / g["id"]
+        journal = Path(g["journal"]) if "journal" in g else None
+
+        def cancelled():
+            return (
+                (self.folder / "closed").exists()
+                or (self.folder / "dispatch.closed").exists()
+                or (journal is not None and (journal / "stop.request").exists())
+                or monotonic()
+                >= g.get("nativeDeadline", g.get("searchDeadline", float("inf")))
+            )
+
+        with concurrency.slot(
+            g.get("resourceRoot"), "proposals", cancelled=cancelled
+        ) as admitted:
+            if not admitted:
+                marker = (
+                    "nativeCutoff"
+                    if monotonic()
+                    >= g.get("nativeDeadline", g.get("searchDeadline", float("inf")))
+                    else "unsent"
+                )
+                save(path / (marker + ".json"), True)
+                return None
+            with cancellation.watch(g):
+                try:
+                    return self._propose(g, parent, cfg, path, message)
+                except cancellation.Stopped:
+                    save(path / "cancelled.json", True)
+                    return None
+
+    def _propose(self, g, parent, cfg, path, message):
         agent = routing.for_grant(self.agent, g)
         if "nativeDeadline" in g or "searchDeadline" in g:
             # Preserve time for CLI shutdown and its atomic receipt before
@@ -436,13 +468,31 @@ def evaluate(program_path: str, *, directory: str):
     with (
         lock(Path(g["evaluationLease"])) if "evaluationLease" in g else nullcontext(),
         lock(Path(g["solveSlot"])) if "solveSlot" in g else nullcontext(),
+        cancellation.watch(g),
+        concurrency.slot(
+            g.get("resourceRoot"),
+            "solves",
+            cancelled=lambda: (
+                cancellation.requested()
+                or (folder / "closed").exists()
+                or monotonic()
+                >= g.get("nativeDeadline", g.get("searchDeadline", float("inf")))
+            ),
+        ) as admitted,
     ):
-        if (folder / "closed").exists():
+        if cancellation.requested():
+            save(path / "cancelled.json", True)
+            return {"combined_score": 0}
+        if not admitted or (folder / "closed").exists():
             raise TimeoutError("Search closed")
         acquired = monotonic()
         receipt = json.loads((path / "receipt.json").read_bytes())
         times = []
-        result = _measure(program_path, g, parent, files, path, receipt, times)
+        try:
+            result = _measure(program_path, g, parent, files, path, receipt, times)
+        except cancellation.Stopped:
+            save(path / "cancelled.json", True)
+            return {"combined_score": 0}
         if "searchClock" in g:
             clock = g["searchClock"]
             execution = receipt["execution"]

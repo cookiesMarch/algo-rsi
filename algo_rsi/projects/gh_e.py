@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 from time import monotonic
 
+from algo_rsi import cancellation
 from algo_rsi.experiment.records import digest
 from algo_rsi.limits import MAX_SEARCH_CALLS
 
@@ -273,7 +274,7 @@ def _measure(cases, files, base=None, *, phase, deadline=None, limit=SPEC["secon
         )
 
     with ThreadPoolExecutor(max_workers=SPEC["workers"]) as pool:
-        rows = list(pool.map(solve, cases, _caps(base)))
+        rows = list(pool.map(cancellation.inherit(solve), cases, _caps(base)))
     return gh_b._result(
         rows,
         round(monotonic() - start, 6),

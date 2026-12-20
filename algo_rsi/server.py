@@ -18,7 +18,7 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from algo_rsi import datasets, experiment
+from algo_rsi import concurrency, datasets, experiment
 from algo_rsi.assistant import Assistant
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
 from algo_rsi.custom.workspace import Uploads
@@ -204,7 +204,11 @@ class Workspace:
                 "upload": self.uploads.active,
                 "legacy": self.active,
             }
-            if action in ("delete", "purge") and ident == active.get(kind):
+            if action in ("delete", "purge") and (
+                self.projects.is_active(ident)
+                if kind == "project"
+                else ident == active.get(kind)
+            ):
                 raise Problem(409, "实验运行中，结束后才能删除")
             data = self.catalog_entries(strict=True)
             item = data.setdefault(key, {})
@@ -214,7 +218,7 @@ class Workspace:
                 if (
                     kind != "project"
                     or item.get("removed")
-                    or ident == self.projects.active
+                    or self.projects.is_active(ident)
                     or not self.projects.can_feature(ident)
                 ):
                     raise Problem(409, "仅可选择已完成且原始材料完整的实验")
@@ -245,6 +249,9 @@ class Workspace:
             return {"ok": True}
 
     def read(self, path: str, query: dict[str, list[str]]) -> dict:
+        if path == "/api/concurrency" and not query:
+            with self.guard:
+                return self.projects.capacity()
         if path.startswith("/api/projects/"):
             result = self.projects.read(path.removeprefix("/api/projects/"), query)
             if path == "/api/projects/state":
@@ -318,6 +325,15 @@ class Workspace:
             raise Problem(404, "没有这份记录")
 
     def write(self, path: str, body: dict) -> dict:
+        if path == "/api/concurrency":
+            with self.guard:
+                if self.closing:
+                    raise Problem(503, "工作台正在关闭")
+                try:
+                    concurrency.update(self.data / "concurrency", body)
+                except ValueError as exc:
+                    raise Problem(400, str(exc)) from exc
+                return self.projects.capacity()
         if path == "/api/catalog":
             return self.manage_catalog(body)
         if path == "/api/datasets/split":
@@ -471,12 +487,13 @@ class Workspace:
         with self.guard:
             self.closing = True
             worker = self.worker
+            projects = list(self.projects.runs.values())
         if worker:
             worker.join()
         if self.uploads.worker:
             self.uploads.worker.join()
-        if self.projects.worker:
-            self.projects.worker.join()
+        for project in projects:
+            project.thread.join()
 
     def execute(self, key: str, draft: dict) -> None:
         try:

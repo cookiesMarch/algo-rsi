@@ -78,8 +78,8 @@ def test_interrupted_e_turn_preserves_paid_attempt(tmp_path, monkeypatch, fault)
     )
     monkeypatch.setattr(workspace, "codex", lambda model: object())
     projects = object.__new__(workspace.Projects)
-    projects.app = SimpleNamespace(guard=Lock())
-    projects.stopped = None
+    projects.app = SimpleNamespace(guard=Lock(), data=tmp_path)
+    projects.runs = {record["id"]: workspace._Run(None)}
     projects.active = record["id"]
     projects.execute(folder, files, record)
 

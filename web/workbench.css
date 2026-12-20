@@ -386,3 +386,17 @@ body:not(:has(#studio:not([hidden]))) #copilot-toggle { display:none }
   .frozen-paths { max-height:165px }
 }
 #budget-fields label:has(#seconds[min="1"]) #seconds-zero { display:none }
+
+#bar #concurrency-settings { color:var(--accent); padding:6px 2px; font-size:14px; white-space:nowrap; background:none }
+#global-limits { width:min(406px,94vw); padding:24px; border:1px solid var(--line); border-radius:16px; color:var(--ink) }
+#global-limits::backdrop { background:#191c3938 }
+#global-limits h2 { font-size:19px; margin:0 0 18px }
+#global-limits label { display:grid; grid-template-columns:1fr 84px; align-items:center; font-weight:550; font-size:14px; margin:12px 0 }
+#global-limits input { margin:0 }
+#global-limits p { font-size:13px; color:var(--muted); line-height:1.6 }
+#global-limits .actions { justify-content:flex-end; margin-top:20px }
+@media(max-width:540px) {
+  #bar #concurrency-settings { font-size:12px }
+  #bar .brand { font-size:0; gap:0 }
+  #global-limits { padding:18px }
+}

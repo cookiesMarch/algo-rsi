@@ -728,9 +728,15 @@ async function changeSplit(undo) {
   updateDatasets()
 }
 
+document.addEventListener('limits-changed',({detail})=>{
+  if (!run && state.index) updateActivity({...detail,active:detail.activeIds[0]??null})
+})
+
 function updateActivity(index) {
   const busy=!!(index.active || index.otherActive)
   const wasBusy=!!(state.index.active || state.index.otherActive)
+  state.index.activeIds=index.activeIds
+  state.index.limits=index.limits
   state.index.active=index.active
   state.index.otherActive=index.otherActive
   if (busy!==wasBusy) header('new',busy?'实验运行中':'')
@@ -781,13 +787,21 @@ async function plan() {
 
 async function start(event) {
   if (!authorized(state.plan,event)) return
-  const body=grant(state.plan,event)
+  const pending=state.plan
+  const body=grant(pending,event)
   state.plan=null
   $('#plan').textContent='正在启动…'
   let id
   try {
     id=(await api('start',body)).id
   } catch (e) {
+    if (e.status===409 && /并行实验上限|其他工作模式正在运行实验/.test(e.message)) {
+      state.plan=pending
+      $('article').innerHTML=planPage(pending)
+      bindLaunch(pending)
+      updateActivity(await api('state'))
+      return
+    }
     editDefinition()
     throw e
   }
@@ -895,7 +909,7 @@ function drawRun(poll=false) {
   const focusStage=active.closest('.flow [data-stage]')?.dataset.stage
   const origin=active.closest('#lineage,#chart,.ledger,.elites')
   const area=origin?.id ? '#'+origin.id : origin?'.'+origin.classList[0]:null
-  header('history',record.status==='running'?'实验运行中':'')
+  header('history',record.status==='running'?(stopping || record.stopRequested?'正在停止':'实验运行中'):'')
   $('#studio').hidden=false
   sidebar.innerHTML=ledger(record,rows,row,state.index.available,verified,stopping)
   for (const summary of sidebar.querySelectorAll('details > summary'))
@@ -1099,6 +1113,7 @@ async function action(el,event) {
       await api('stop',{id:run})
       state.stopping=true
       drawRun()
+      setTimeout(()=>refresh().catch(e=>error(e.message)),250)
       return
   }
 }
@@ -1296,7 +1311,7 @@ task(async()=>{
 
 // Only update availability. A status refresh must never recreate a plan or reauthorize a changed draft.
 let checkingActivity=false
-setInterval(async()=>{
+async function refreshActivity(){
   const {plan,index}=state
   if (run || !index || state.busy || checkingActivity || document.hidden ||
       (!plan && !index.active && !index.otherActive)) return
@@ -1307,7 +1322,9 @@ setInterval(async()=>{
   } catch {
     // Keep the last known state until the next check. Start always rechecks the lock server-side.
   } finally { checkingActivity=false }
-},4000)
+}
+setInterval(refreshActivity,4000)
+document.addEventListener('visibilitychange',refreshActivity)
 
 let polling=false
 setInterval(async()=>{

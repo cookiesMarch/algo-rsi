@@ -95,18 +95,27 @@ class Journal:
         self.record = trial.record
         self.active = {}
 
-    def commit(self, i, receipt, measured, elapsed, *, expired=False):
+    def commit(self, i, receipt, measured, elapsed, *, expired=False, cancelled=False):
         trial = self.trial
         previous, files, start, prompt = self.active[i]
         self.db.select(i)
         event = (
             trial.deadline_event(
-                start, previous, prompt, receipt, self.record["elites"]
+                start,
+                previous,
+                prompt,
+                receipt,
+                self.record["elites"],
+                cancelled=cancelled,
             )
             if expired
             else trial.process(start, previous, files, prompt, receipt, measured)
         )
-        if expired and trial.reason(self.db.completed, trial.elapsed) == "target":
+        if (
+            expired
+            and not cancelled
+            and trial.reason(self.db.completed, trial.elapsed) == "target"
+        ):
             event.update(
                 verdict="superseded", reason="另一候选已达标，保留在途回执，不参与选优"
             )
@@ -197,6 +206,19 @@ class NativeJournal(Journal):
             self.record["events"].pop()
             del self.active[i]
             return
+        if (path / "cancelled.json").exists():
+            check((self.trial.folder / "stop.request").exists())
+            self.stop = "manual"
+            result.child_program_dict = None
+            receipt = (
+                history.raw(path, "receipt.json")
+                if (path / "receipt.json").exists()
+                else None
+            )
+            self.commit(
+                i, receipt, None, received - self.clock, expired=True, cancelled=True
+            )
+            return
         if (path / "nativeUnavailable.json").exists():
             raise gh_native.RunnerUnavailable("GH1000 专用隔离运行环境已中断")
         receipt = history.raw(path, "receipt.json")
@@ -229,6 +251,8 @@ class NativeJournal(Journal):
         reason = trial.reason(self.db.completed, now - self.clock)
         if trial.block or reason in ("target", "time"):
             return reason
+        if (trial.folder / "stop.request").exists():
+            return "manual"
         if self.stop:
             return self.stop
         if not self.active:
@@ -421,7 +445,13 @@ async def run(trial, engine, folder, reserved, clock, admit, lane):
                     )
                 )
                 if reason == "time":
-                    await asyncio.sleep(max(0, journal.deadline - monotonic()))
+                    while monotonic() < journal.deadline:
+                        if (trial.folder / "stop.request").exists():
+                            reason = "manual"
+                            break
+                        await asyncio.sleep(
+                            min(0.1, max(0, journal.deadline - monotonic()))
+                        )
                 break
             if not reason:
                 if lane and not journal.active and not lane.reserved:
@@ -480,8 +510,11 @@ def replay(trial, requested):
         i = int(event["id"][1:])
         check(i in journal.active and rows[i - 1] is event)
         receipt = history.select(trial.folder, record, event["id"])["receipt"]
-        expired = event["verdict"] in ("deadline", "superseded")
-        if event["verdict"] == "superseded":
+        cancelled = event["verdict"] == "cancelled"
+        expired = cancelled or event["verdict"] in ("deadline", "superseded")
+        if cancelled:
+            check(requested)
+        elif event["verdict"] == "superseded":
             check(trial.reason(db.completed, trial.elapsed) == "target")
         elif expired:
             check(
@@ -492,7 +525,12 @@ def replay(trial, requested):
             check(event["elapsed"] < record["strategy"]["seconds"])
         check_elapsed(event["elapsed"], trial.elapsed)
         rebuilt = journal.commit(
-            i, receipt, event.get("evaluation"), event["elapsed"], expired=expired
+            i,
+            receipt,
+            event.get("evaluation"),
+            event["elapsed"],
+            expired=expired,
+            cancelled=cancelled,
         )
         check(digest(rebuilt) == digest(event))
         island = db.island_for(i)

@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from algo_rsi import cancellation
+
 _SECONDS = 5
 _SEED = 42
 _PYVRP_SOURCE_SHA = {
@@ -169,6 +171,7 @@ def check_environment() -> None:
 
 
 def _check_deadline(deadline: float | None) -> None:
+    cancellation.check()
     if deadline is not None and monotonic() >= deadline:
         raise ValueError("GH1000 搜索总时间预算已到")
 

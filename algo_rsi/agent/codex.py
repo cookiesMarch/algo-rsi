@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 
+from algo_rsi import cancellation
 from algo_rsi.problems import DEFAULT
 from algo_rsi.rules import RuleError
 
@@ -358,9 +359,10 @@ def _consume(proc: subprocess.Popen, deadline: float, stream: _Events) -> None:
         pipes.register(proc.stderr, selectors.EVENT_READ)
         while pipes.get_map():
             budget = deadline - time.monotonic()
-            if budget <= 0 or not (ready := pipes.select(budget)):
+            cancellation.check()
+            if budget <= 0:
                 raise RuleError("timeout")
-            for pipe, _ in ready:
+            for pipe, _ in pipes.select(min(budget, 0.1)):
                 chunk = os.read(pipe.fd, 65536)
                 if not chunk:
                     pipes.unregister(pipe.fd)
@@ -374,7 +376,16 @@ def _consume(proc: subprocess.Popen, deadline: float, stream: _Events) -> None:
                 *lines, pending = (pending + chunk).split(b"\n")
                 for line in lines:
                     stream.accept(line)
-    exit_code = proc.wait(timeout=deadline - time.monotonic())
+    while True:
+        cancellation.check()
+        remaining_time = deadline - time.monotonic()
+        if remaining_time <= 0:
+            raise RuleError("timeout")
+        try:
+            exit_code = proc.wait(timeout=min(0.1, remaining_time))
+            break
+        except subprocess.TimeoutExpired:
+            continue
     failure = _failure(diagnostic.decode(errors="replace")) if exit_code else None
     if pending:
         try:

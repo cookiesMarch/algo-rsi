@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 from time import monotonic
 
+from algo_rsi import cancellation, concurrency
 from algo_rsi.custom.worker import fitness
 from algo_rsi.experiment.records import digest, save
 from algo_rsi.projects import gh_host, scope, worker
@@ -187,7 +188,9 @@ def measure(
     else:
         start = monotonic()
         with ThreadPoolExecutor(max_workers=SPEC["workers"]) as pool:
-            rows.extend(pool.map(lambda case: _run(case, source), pending))
+            rows.extend(
+                pool.map(cancellation.inherit(lambda case: _run(case, source)), pending)
+            )
         seconds = round(monotonic() - start, 6)
     status, reason, failures = _decision(rows, base, stage)
     stages.append(
@@ -317,13 +320,24 @@ def stage(program_path, folder, index):
     )
     journal = path / "evaluation.json"
     previous = json.loads(journal.read_bytes()) if index else None
-    result = measure(
-        cases(files, cfg),
-        child["greedy.py"],
-        baseline=grant["developmentBaseline"],
-        stage=index,
-        previous=previous,
-    )
+    with (
+        cancellation.watch(grant),
+        concurrency.slot(
+            grant.get("resourceRoot"), "solves", cancelled=cancellation.requested
+        ),
+    ):
+        try:
+            cancellation.check()
+            result = measure(
+                cases(files, cfg),
+                child["greedy.py"],
+                baseline=grant["developmentBaseline"],
+                stage=index,
+                previous=previous,
+            )
+        except cancellation.Stopped:
+            save(path / "cancelled.json", True)
+            return {"combined_score": 0, "valid": 0}
     save(journal, result)
     if result["valid"]:
         return fitness(result["score"], "min")

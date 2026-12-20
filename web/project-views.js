@@ -190,7 +190,7 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
   const saved=!record.config?.test && record.config?.environment?.protocol==='uv-numeric-v1' && record.baseline?.artifacts?.circles
   const verifyLabel=saved?(verified?'保存解复算一致':'复算保存解'):(verified?'复算一致':'离线复算')
   const visibleReason=!live && singleDataset(record)?reason.replace(/未提供独立测试集[。.]?$/,'').trim():reason
-  return `<div class="agentHead"><strong>${h(statuses[record.status]??record.status)}</strong>
+  return `<div class="agentHead"><strong>${h(live && stop?'正在停止':statuses[record.status]??record.status)}</strong>
     ${live ? record.frozen?'':button('stop',stop?'已请求停止':'停止实验',stop,'link') :
       record.showcase?'公开回放':record.status==='interrupted'?'':button('verify',verified==='busy'?'复算中…':verifyLabel,!!verified||!available,'link')}</div>
     <div class="ledger run-summary">
@@ -198,7 +198,7 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
         ${live?`<div class="run-best"><dt>当前最佳 ${h(best.id)}<small>${h(objective.label)}</small></dt><dd>${h(bestValue)}</dd></div>${clock}`:''}
         <div><dt>${offline?'受控提案':'模型请求'}</dt><dd>${rows.length-1} <small>/ ${h(limit)}</small></dd></div>
       </dl>
-      ${live?record.frozen?`<p class="run-reason">正在复评 ${h(record.frozen)}</p>`:stop?'<p class="run-reason">正在停止</p>':'':
+      ${live?record.frozen?`<p class="run-reason">正在复评 ${h(record.frozen)}</p>`:stop?'<p class="run-reason">正在释放资源，已完成的结果会保留。</p>':'':
         visibleReason || !reason?`<p class="run-reason">${h(visibleReason || '未保存停止原因。')}</p>`:''}
       ${record.showcase?'<p>可下载算法源码与保存结果。公开版省略输入和模型回执，不支持完整复算。</p>':!available?'<p>本机缺少 macOS sandbox-exec，无法复算。</p>':''}
       <details class="run-extra"><summary>预算与运行记录</summary>

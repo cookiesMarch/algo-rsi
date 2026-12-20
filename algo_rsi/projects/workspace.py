@@ -15,7 +15,14 @@ from threading import Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
-from algo_rsi import definition, feasibility, holdout_reuse, insights, preflight
+from algo_rsi import (
+    concurrency,
+    definition,
+    feasibility,
+    holdout_reuse,
+    insights,
+    preflight,
+)
 from algo_rsi.agent import routing, settings
 from algo_rsi.agent.provider import codex
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
@@ -113,7 +120,26 @@ class _Draft:
     proofs: dict | None = None
 
 
+@dataclass
+class _Run:
+    thread: Thread
+    accepting: bool = True
+    stopped: str | None = None
+
+
 class Projects:
+    def is_active(self, key):
+        return key in self.runs or (key is not None and key == self.active)
+
+    def capacity(self):
+        limits = concurrency.read(self.app.data / "concurrency")
+        return {
+            "limits": limits,
+            "maximum": concurrency.MAXIMUM,
+            "activeIds": list(self.runs),
+            "otherActive": bool(self.app.active or self.app.uploads.active),
+        }
+
     @property
     def snapshot(self):
         return self._last.snapshot
@@ -131,8 +157,7 @@ class Projects:
         self._last = _Draft()
         self.run_labels = _run_labels(app.data / "run-labels.json")
         self.active = self.worker = None
-        self.stopped = None
-        self.accepting = False
+        self.runs: dict[str, _Run] = {}
         self.local = Lock()
         self.roots = {}
         self.sources = []
@@ -191,11 +216,11 @@ class Projects:
 
     def read_record(self, folder):
         r = history.load(folder)
-        if r["status"] == "running" and self.active != r["id"]:
+        if r["status"] == "running" and not self.is_active(r["id"]):
             r.update(status="interrupted", reason="运行中断，已保留最近的版本")
         if r["mode"] == "offline":
             r["reason"] = r["reason"].replace("已用完模型调用预算", "已完成受控提案")
-        if r["status"] == "running" and self.active == r["id"] and self.stopped:
+        if r["status"] == "running" and (job := self.runs.get(r["id"])) and job.stopped:
             r.update(stopRequested=True)
         return r
 
@@ -208,7 +233,7 @@ class Projects:
 
     def can_feature(self, key):
         try:
-            if key == self.active:
+            if self.is_active(key):
                 return False
             record, files = self.original(key)
             if record["status"] != "completed":
@@ -253,7 +278,7 @@ class Projects:
                     revision = (
                         stat.st_mtime_ns,
                         stat.st_ino,
-                        folder.name == self.active,
+                        self.is_active(folder.name),
                     )
                     if root != public:
                         for name in ("P00.json", "snapshot.json"):
@@ -328,12 +353,15 @@ class Projects:
                 provider = settings.configured_provider()
             except ValueError:
                 provider = None  # Keep historical records available.
+            with self.app.guard:
+                capacity = self.capacity()
+                active = self.active
             return {
                 "provider": provider,
                 "sources": self.sources,
                 "records": self.summaries(),
-                "active": self.active,
-                "otherActive": bool(self.app.active or self.app.uploads.active),
+                "active": active,
+                **capacity,
                 "available": sys.platform == "darwin"
                 and os.access("/usr/bin/sandbox-exec", os.X_OK),
                 "search": {
@@ -440,12 +468,14 @@ class Projects:
                 if self.app.closing:
                     raise self.problem(503, "工作台正在关闭")
                 if path == "stop" and body.keys() == {"id"}:
-                    if not self.accepting or self.active != body["id"]:
+                    check(isinstance(body["id"], str))
+                    job = self.runs.get(body["id"])
+                    if not job or not job.accepting:
                         raise self.problem(409, "提案阶段已结束")
-                    folder = self.root / self.active
+                    folder = self.root / body["id"]
                     with lock(folder / "snapshot.json"):
                         (folder / "stop.request").touch()
-                        self.stopped = self.stopped or now()
+                        job.stopped = job.stopped or now()
                     return {"ok": True}
                 if path == "start":
                     return self.start(body)
@@ -890,8 +920,11 @@ class Projects:
         )
         if not draft:
             raise self.problem(410, "计划失效，请重新预检")
-        if self.active or self.app.active or self.app.uploads.active:
-            raise self.problem(409, "已有实验运行")
+        capacity = self.capacity()
+        if capacity["otherActive"]:
+            raise self.problem(409, "其他工作模式正在运行实验")
+        if len(self.runs) >= capacity["limits"]["experiments"]:
+            raise self.problem(409, "已达到并行实验上限，可在全局设置调整")
         self._last = draft
         ticket, files, plan = draft.pending
         expected = {"ticket": ticket, "confirm": plan["token"], "consent": True}
@@ -940,25 +973,33 @@ class Projects:
             local_bks.store(self.app.data, key, draft.local_reference)
             record = search.begin(folder, files, plan)
         draft.pending_selftest = None
-        self.active, draft.pending, self.stopped, self.accepting = key, None, None, True
-        self.worker = Thread(
-            target=self.execute, args=(folder, files, record), daemon=False
-        )
-        self.worker.start()
+        draft.pending = None
+        thread = Thread(target=self.execute, args=(folder, files, record), daemon=False)
+        self.runs[key] = _Run(thread)
+        self.active = next(iter(self.runs))
+        self.worker = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            self.runs.pop(key)
+            self.active = next(iter(self.runs), None)
+            raise
         return {"id": key}
 
     def execute(self, folder, files, record):
+        job = self.runs[record["id"]]
+
         def admit(event):
             with self.app.guard:
-                if self.stopped:
+                if job.stopped:
                     return False
                 event["at"] = now()
                 return True
 
         def finish():
             with self.app.guard:
-                self.accepting = False
-                return self.stopped
+                job.accepting = False
+                return job.stopped
 
         try:
             agents = {
@@ -966,6 +1007,7 @@ class Projects:
                 for name in record["modelPolicy"]["weights"]
             }
             trial = search.Trial(folder, files, record, agents)
+            trial.resource_root = self.app.data / "concurrency"
             asyncio.run(trial.run(admit, finish))
         except (
             asyncio.CancelledError,
@@ -1003,5 +1045,5 @@ class Projects:
             history.store(folder, record)
         finally:
             with self.app.guard:
-                self.active = None
-                self.accepting = False
+                self.runs.pop(record["id"])
+                self.active = next(iter(self.runs), None)

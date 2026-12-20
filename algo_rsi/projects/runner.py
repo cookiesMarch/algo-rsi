@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from algo_rsi import cancellation
+
 from . import environment, scope
 
 _SANDBOX = "/usr/bin/sandbox-exec"
@@ -103,6 +105,7 @@ class MemoryMonitorUnavailable(ValueError):
 
 
 def _check(proc: subprocess.Popen, deadline: float, role: str, single=False) -> None:
+    cancellation.check()
     if time.monotonic() >= deadline:
         raise ValueError(f"{role}运行超时")
     # Darwin's RLIMIT_AS is not a reliable memory cap. Read resident bytes
