@@ -39,7 +39,7 @@ def dependency_info(files, config):
 def _manifest(files):
     try:
         raw = scope.manifest(files)
-        scope.solve_limit(raw)
+        scope.project_limit(files, raw)
         for key in ("guards", "searchGuards"):
             if key in raw:
                 try:

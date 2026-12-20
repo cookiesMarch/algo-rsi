@@ -50,10 +50,6 @@ a.secondary:hover { background:var(--wash) }
 #studio.baseline aside,body:has(#studio.baseline) #copilot-toggle { display:none }
 #send-scope { margin:16px 0 0; font-size:14px; line-height:1.6; overflow-wrap:anywhere }
 #send-scope p { margin:6px 0 }
-#send-scope details, .launch-preview { color:var(--muted); font-size:14px }
-.launch-preview { margin:12px 0; overflow-wrap:anywhere }
-.launch-preview pre { white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere }
-.launch-preview h3 { font-size:14px; margin:12px 0 6px }
 #studio .baseline-result h1 { margin:12px 0; font-size:clamp(19px,3vw,26px); text-wrap:balance; overflow-wrap:anywhere }
 #studio .baseline-result .version-solution { justify-content:center; padding:16px; gap:24px 48px }
 .baseline-result .version-solution svg { max-width:300px }
@@ -149,7 +145,6 @@ body:has(#assistant:not([hidden]) .intake) #review-import { display:none }
 #source-options summary { padding-top:2px }
 #dataset-options:empty { display:none }
 #source-options .settings { padding-bottom:12px }
-#advanced #solve-settings:not([hidden]) { display:block; margin:10px 0 }
 #local-intent button { padding:8px; margin:4px 3px 0 0; font-size:13px }
 #local-intent textarea { width:100%; margin-bottom:9px }
 #local-intent select { margin-block:5px; max-width:100% }
@@ -178,12 +173,6 @@ body:has(#assistant:not([hidden]) .intake) #review-import { display:none }
   #gh-results .gh-chosen td:first-child { background:var(--wash) }
   .gh-summary button { margin:0; padding-left:0 }
 }
-.solver-profile { margin:12px 0; font-size:13px; font-variant-numeric:tabular-nums; line-height:1.8 }
-.solver-profile div { display:grid; align-items:center; grid-template-columns:5em minmax(40px,1fr) 6em 5em; gap:6px; max-width:560px }
-.solver-profile meter { width:100%; height:12px }
-.solver-profile span:not(:first-child) { text-align:right }
-.solver-profile small { color:var(--muted); font-size:12px }
-.gh-trace .scroll { max-height:245px }
 
 #assistant .intake-readout { display:grid; gap:10px; line-height:1.55 }
 #assistant .intake-readout h3 { margin:0 }

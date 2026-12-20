@@ -24,8 +24,9 @@ def test_bound_inline_consent():
         promptPreview:'<request>',preview:{'m#module':'<editable>'},proposalContext:{x:'<read>'},
         selftestGate:{blocked:false,status:'passed'}}
       const html=prepared(p,false)
-      for(const text of [limit===5?'Qoder':'Codex','90 秒',limit+' 次','查看发送范围',
-        '&lt;editable&gt;','&lt;read&gt;','失败计次'])assert.ok(html.includes(text),text)
+      assert.doesNotMatch(html,/查看发送范围|&lt;editable&gt;|&lt;read&gt;/)
+      const reused=prepared({...p,config:{...p.config,test:'test.json'},holdoutReuse:{scope:'project',count:6}},false)
+      assert.doesNotMatch(reused,/本机可见历史中|反复依据复评结果/)
       assert.doesNotMatch(html,/首轮发送预览|&lt;request&gt;|<dialog|confirm-limit|<request>|<editable>|<read>|\schecked[ >]/)
       assert.doesNotMatch(html,/修改实验定义|id="consent"|越高越好|越低越好/)
       assert.equal(html.match(/data-act="start"/g).length,1)

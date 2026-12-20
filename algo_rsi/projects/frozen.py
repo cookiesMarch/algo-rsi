@@ -158,7 +158,7 @@ def validate_definition(meta, config):
 
 
 def same_execution(config, original, *, narrowed=False):
-    editable = _EDITABLE | ({"targets"} if narrowed else set())
+    editable = _EDITABLE | ({"targets", "solverSeconds"} if narrowed else set())
     return {"searchGuards": {}} | {
         k: v for k, v in config.items() if k not in editable
     } == {"searchGuards": {}} | {k: v for k, v in original.items() if k not in editable}

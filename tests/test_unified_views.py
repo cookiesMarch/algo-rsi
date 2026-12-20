@@ -53,7 +53,7 @@ def test_both_previews_stop_before_authorization():
           assert.match(dialog,/&lt;send&gt;/)
           assert.doesNotMatch(dialog,/never-send|<goal>|undefined/)
         }
-        assert.match(project.planPage(repo),/solver.py#function:solve/)
+        assert.doesNotMatch(project.planPage(repo),/查看发送范围|solver.py#function:solve/)
         assert.match(project.planPage(repo),/lost 不增加/)
     """)
 

@@ -82,7 +82,14 @@ def test_no_baseline_does_not_remove_vehicle_constraint(monkeypatch):
 
 def test_unavailable_sandbox_stops_batches_and_cannot_publish(tmp_path, monkeypatch):
     key = "b" * 32
-    record = {"id": key, "snapshot": "snap", "frozen": "P25"}
+    config = {"solverSeconds": 2}
+    record = {
+        "id": key,
+        "snapshot": "snap",
+        "frozen": "P25",
+        "config": config,
+        "study": gh_e.spec(config),
+    }
     cases = {"development": [{"name": "first"}], "holdout": [{"name": "never"}]}
     monkeypatch.setattr(
         stability, "_inputs", lambda _: (record, {"P00": {}, "P25": {}}, cases)
@@ -90,6 +97,7 @@ def test_unavailable_sandbox_stops_batches_and_cannot_publish(tmp_path, monkeypa
     calls = []
 
     def unavailable(case, *args, **kwargs):
+        assert kwargs["seconds"] == 2
         calls.append(case["name"])
         raise stability.RunnerUnavailable("unavailable")
 

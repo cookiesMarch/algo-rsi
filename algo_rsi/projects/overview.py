@@ -41,7 +41,7 @@ def supports(record):
 def _public(record, files):
     return (
         record["snapshot"] == gh_e.PROJECT_SHA
-        and record["study"] == gh_e.SPEC
+        and record["study"] == gh_e.spec(record.get("config", {}))
         and any(
             row.get("phase") == "finished" and row.get("requestedModel")
             for row in record["events"]

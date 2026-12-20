@@ -115,6 +115,19 @@ def check_signatures(files, child, config):
     )
 
 
+def spec(config):
+    return SPEC | {"seconds": scope.solve_limit(config, SPEC["seconds"])}
+
+
+def timed_text(text, config):
+    seconds = spec(config)["seconds"]
+    if seconds == SPEC["seconds"]:
+        return text
+    return text.replace("5-second", f"{seconds}-second").replace(
+        "by 4.95 seconds", "before the deadline"
+    )
+
+
 def matches(files, config, *, development_only=False):
     if (
         config.get("direction") != "min"
@@ -125,7 +138,10 @@ def matches(files, config, *, development_only=False):
     ):
         return False
     reference, frozen = _reference()
-    editable = {"title", "description", "soft", "targets"}
+    seconds = config.get("solverSeconds", SPEC["seconds"])
+    if type(seconds) is not int or not 1 <= seconds <= SPEC["seconds"]:
+        return False
+    editable = {"title", "description", "soft", "targets", "solverSeconds"}
     if {k: v for k, v in config.items() if k not in editable} != {
         k: v for k, v in frozen.items() if k not in editable
     }:
@@ -201,7 +217,9 @@ def proposal_context(files, baseline, config=None):
     if config is not None and set(config["targets"]) != FULL_TARGETS:
         editable = "Only the explicitly selected regions are editable."
     return {
-        "interfaces": {"interfaces.py": files["interfaces.py"]},
+        "interfaces": {
+            "interfaces.py": timed_text(files["interfaces.py"], config or {})
+        },
         "searchGuards": {
             "vehicles": {
                 "direction": "min",
@@ -212,7 +230,7 @@ def proposal_context(files, baseline, config=None):
         },
         "protocol": (
             "ALNS V2; minimize six development case distances with fixed seed 42 "
-            "and 5 seconds per instance including initialization. Do not exceed "
+            f"and {spec(config or {})['seconds']} seconds per instance including initialization. Do not exceed "
             "the case vehicle cap. Publish physical feasible routes throughout "
             "search so the trusted runner can retain the best compliant route. "
             + editable
@@ -234,7 +252,15 @@ def _judge():
     return import_module("examples.gh1000-e.judge")
 
 
-def _measure(cases, files, base=None, *, phase, deadline=None):
+def _timing(limit):
+    return {} if limit == SPEC["seconds"] else {"seconds": limit}
+
+
+def _duration(limit):
+    return {} if limit == SPEC["seconds"] else {"solverSeconds": limit}
+
+
+def _measure(cases, files, base=None, *, phase, deadline=None, limit=SPEC["seconds"]):
     from . import gh_e_runner
 
     start = monotonic()
@@ -242,7 +268,9 @@ def _measure(cases, files, base=None, *, phase, deadline=None):
     source = {name: files[name] for name in MODULES}
 
     def solve(case, cap):
-        return gh_e_runner.solve(case, source, vehicle_cap=cap, deadline=deadline)
+        return gh_e_runner.solve(
+            case, source, vehicle_cap=cap, deadline=deadline, **_timing(limit)
+        )
 
     with ThreadPoolExecutor(max_workers=SPEC["workers"]) as pool:
         rows = list(pool.map(solve, cases, _caps(base)))
@@ -253,10 +281,10 @@ def _measure(cases, files, base=None, *, phase, deadline=None):
         phase=phase,
         judge=_judge(),
         direction="min",
-    )
+    ) | _duration(limit)
 
 
-def _replay(cases, saved, base=None, *, phase):
+def _replay(cases, saved, base=None, *, phase, limit=SPEC["seconds"]):
     from . import gh_e_runner
 
     try:
@@ -264,7 +292,7 @@ def _replay(cases, saved, base=None, *, phase):
         seconds = artifacts["stages"][0]["seconds"]
         check(type(seconds) in (float, int) and isfinite(seconds) and seconds >= 0)
         rows = [
-            gh_e_runner.replay_row(case, row, vehicle_cap=cap)
+            gh_e_runner.replay_row(case, row, vehicle_cap=cap, **_timing(limit))
             for case, row, cap in zip(
                 cases, artifacts["instances"], _caps(base), strict=True
             )
@@ -275,7 +303,7 @@ def _replay(cases, saved, base=None, *, phase):
         )
         result = gh_b._result(
             rows, seconds, base, phase=phase, judge=_judge(), direction="min"
-        )
+        ) | _duration(limit)
         check(digest(result) == digest(saved), "ALNS V2 记录与路线复核不符")
         return result
     except (IndexError, KeyError, TypeError, OverflowError) as exc:
@@ -285,18 +313,23 @@ def _replay(cases, saved, base=None, *, phase):
 def baseline(files, config):
     require_original(files, config)
     validate(files)
-    return _measure(gh_b._cases(files, config), files, phase="full") | {
+    return _measure(
+        gh_b._cases(files, config), files, phase="full", limit=spec(config)["seconds"]
+    ) | {
         "baselineSource": BASELINE_SOURCE,
     }
 
 
-def _replay_baseline(cases, saved):
+def _replay_baseline(cases, saved, limit=SPEC["seconds"]):
     check(
         isinstance(saved, dict) and saved.get("baselineSource") == BASELINE_SOURCE,
         "ALNS V2 原版基线回执缺失",
     )
     result = _replay(
-        cases, {k: v for k, v in saved.items() if k != "baselineSource"}, phase="full"
+        cases,
+        {k: v for k, v in saved.items() if k != "baselineSource"},
+        phase="full",
+        limit=limit,
     )
     check(result["valid"], "ALNS V2 原版基线无效")
     return result | {"baselineSource": BASELINE_SOURCE}
@@ -310,21 +343,32 @@ def measure(files, config, *, deadline=None, baseline=None, verified_baseline=Fa
         check(
             isinstance(baseline, dict)
             and baseline.get("baselineSource") == BASELINE_SOURCE
-            and baseline.get("valid") is True,
+            and baseline.get("valid") is True
+            and baseline.get("solverSeconds", SPEC["seconds"])
+            == spec(config)["seconds"],
             "ALNS V2 原版基线无效",
         )
     else:
-        baseline = _replay_baseline(cases, baseline)
-    return _measure(cases, files, baseline, phase="full", deadline=deadline)
+        baseline = _replay_baseline(cases, baseline, spec(config)["seconds"])
+    return _measure(
+        cases,
+        files,
+        baseline,
+        phase="full",
+        deadline=deadline,
+        limit=spec(config)["seconds"],
+    )
 
 
 def replay(files, config, saved, *, baseline=None):
     check(matches(files, config), "ALNS V2 项目与登记不符")
     cases = gh_b._cases(files, config)
     if baseline is not None:
-        return _replay(cases, saved, baseline, phase="full")
+        return _replay(
+            cases, saved, baseline, phase="full", limit=spec(config)["seconds"]
+        )
     require_original(files, config)
-    return _replay_baseline(cases, saved)
+    return _replay_baseline(cases, saved, spec(config)["seconds"])
 
 
 def assess(files, config, winner, saved=None):
@@ -333,7 +377,11 @@ def assess(files, config, winner, saved=None):
 
     def measure_holdout(cases, candidate, base=None, *, phase):
         return _measure(
-            cases, files if candidate is None else candidate, base, phase=phase
+            cases,
+            files if candidate is None else candidate,
+            base,
+            phase=phase,
+            limit=spec(config)["seconds"],
         )
 
     return gh_b._assess(
@@ -341,6 +389,8 @@ def assess(files, config, winner, saved=None):
         winner,
         saved,
         measure=measure_holdout,
-        replay=_replay,
+        replay=lambda *args, **kwargs: _replay(
+            *args, **kwargs, limit=spec(config)["seconds"]
+        ),
         direction="min",
     )

@@ -18,7 +18,7 @@ def _inputs(folder):
     r = history.load(folder)
     check(
         r["status"] == "completed"
-        and r["study"] == gh_e.SPEC
+        and r["study"] == gh_e.spec(r.get("config", {}))
         and r["frozen"] == r["best"]
         and r["frozen"] != "P00"
         and isinstance((r.get("testReport") or {}).get("passed"), bool),
@@ -61,7 +61,7 @@ def _plan(r, sources, seeds):
         "baseline": "P00",
         "winner": r["frozen"],
         "workers": gh_e.SPEC["workers"],
-        "seconds": gh_e.SPEC["seconds"],
+        "seconds": r["study"]["seconds"],
         "seeds": seeds,
     }
 
@@ -74,13 +74,15 @@ def _caps(rows):
     )
 
 
-def _batch(cases, source, seed, base):
+def _batch(cases, source, seed, base, seconds=5):
     def solve(case, cap):
         # Never relax the constraint after a missing baseline.
         if base is not None and cap is None:
             return gh_b._invalid(case, "原版无有效路线，无法确定车次上限", 0)
         try:
-            return gh_e_runner.solve(case, source, vehicle_cap=cap, seed=seed)
+            return gh_e_runner.solve(
+                case, source, vehicle_cap=cap, seed=seed, **gh_e._timing(seconds)
+            )
         except RunnerUnavailable:
             raise
         except (ValueError, OSError, RuntimeError) as exc:
@@ -90,7 +92,7 @@ def _batch(cases, source, seed, base):
         return list(pool.map(solve, cases, _caps(base)))
 
 
-def _verify(cases, rows, seed, base):
+def _verify(cases, rows, seed, base, seconds=5):
     for case, row, cap in zip(cases, rows, _caps(base), strict=True):
         check(row["name"] == case["name"])
         if "evidence" not in row:
@@ -105,7 +107,9 @@ def _verify(cases, rows, seed, base):
             )
             continue
         check(base is None or cap is not None, "缺少配对车次上限")
-        gh_e_runner.replay_row(case, row, vehicle_cap=cap, seed=seed)
+        gh_e_runner.replay_row(
+            case, row, vehicle_cap=cap, seed=seed, **gh_e._timing(seconds)
+        )
 
 
 def _compare(base, candidate):
@@ -155,7 +159,9 @@ def run(data, key, seeds):
             for label, source in sources.items():
                 name = f"{dataset}-{seed}-{label}.json"
                 try:
-                    rows = _batch(batch, source, seed, base)
+                    rows = _batch(
+                        batch, source, seed, base, **gh_e._timing(plan["seconds"])
+                    )
                 except RunnerUnavailable:
                     save(
                         folder / "blocked.json",
@@ -206,7 +212,7 @@ def verify(data, key):
                     "配对批次发生改变",
                 )
                 rows = receipt["rows"]
-                _verify(batch, rows, seed, base)
+                _verify(batch, rows, seed, base, **gh_e._timing(plan["seconds"]))
                 if base is None:
                     base = rows
                 else:
@@ -233,7 +239,10 @@ def verify(data, key):
 
 
 def view(data, record):
-    if record.get("study") != gh_e.SPEC or record.get("status") != "completed":
+    if (
+        record.get("study") != gh_e.spec(record.get("config", {}))
+        or record.get("status") != "completed"
+    ):
         return None
     try:
         folder = _directory(data, record["id"])

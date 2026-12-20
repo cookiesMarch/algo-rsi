@@ -63,56 +63,14 @@ function resultCells(c,base) {
 
 const columns='<th>车次</th><th>距离</th><th>检查</th><th>观测到解</th><th>求解耗时</th>'
 
-const phasesTimed={init:'初始化',construct:'构造',destroy:'破坏',repair:'修复',local:'局部搜索',accept:'接受'}
-const pct=x=>Number.isFinite(x)?+(100*x).toFixed(1)+'%':'—'
-
-// Never infer timings or missing counters from the solver's deadline.
-export function solverProfile(rows) {
-  const profiles=rows.map(row=>row.profile).filter(p=>p&&Object.keys(p).length)
-  if (!profiles.length) return ''
-  const mean=key=>{
-    const values=profiles.map(p=>p[key])
-    return values.every(Number.isFinite)?values.reduce((a,b)=>a+b,0)/profiles.length:null
-  }
-  const counter=n=>+n.toFixed(1)+' 次'
-  const iters=mean('iterations')
-  const stale=mean('stale_iterations')
-  const moves=mean('accepted_moves')
-  const worse=mean('accepted_worse')
-  const facts=[
-    iters!=null?'内部迭代 '+counter(iters):'',
-    stale!=null?'末尾连续 '+counter(stale)+'未改善':'',
-    moves>0&&worse!=null?'接受的移动中，劣解占 '+pct(worse/moves):''
-  ].filter(Boolean)
-  const timing=Object.entries(phasesTimed).flatMap(([key,name])=>{
-    const time=mean(key+'_seconds'), calls=mean(key+'_calls')
-    return time!=null || calls!=null?
-      [`<li>${name} · ${[time!=null?duration(time):'',calls!=null?counter(calls):''].filter(Boolean).join(' · ')}</li>`]:[]
-  })
-  const raw=rows.length===1?`<details><summary>计数与诊断原值</summary><pre>${h(JSON.stringify(profiles[0],null,2))}</pre></details>`:''
-  if (!facts.length && !timing.length && !raw) return ''
-  return `<details class="gh-profile"><summary>性能诊断 · 算法自报</summary>
-    ${rows.length>1?`<p>逐例均值（${profiles.length}/${rows.length} 例）</p>`:''}
-    ${facts.length?`<p>${facts.join(' · ')}</p>`:''}
-    ${timing.length?`<ul>${timing.join('')}</ul>`:''}
-    ${raw}
-    <small>仅用于诊断，不参与评分。</small>
-  </details>`
-}
-
-function traceDetail(row,baseline) {
+function routeComparison(row,baseline) {
   if (!row) return ''
   const observed=row.observed
   const cap=baseline?.vehicles
   const compliant=row.valid===true && Number.isFinite(cap) && row.vehicles<=cap
-  const trace=row.observation?.trace??[]
-  return `${observed?`<p>观测最短 <b>${value(observed.distance)} · ${value(observed.vehicles)} 车</b>（${seconds(observed.elapsed_ns)}）
-    · 车次上限 ${value(cap)} · ${compliant?'合规最佳 <b>'+value(row.distance)+' · '+value(row.vehicles)+' 车</b>':'没有已核验的合规解'}</p>`:''}
-    ${trace.length?`<details class="gh-trace"><summary>外部复核轨迹 · ${trace.length} 个时间点</summary>
-      <div class="scroll"><table><thead><tr><th>观测时间</th><th>距离</th><th>车次</th></tr></thead><tbody>
-      ${trace.map(([time,d,v])=>`<tr><td>${seconds(time)}</td><td>${value(d/10)}</td><td>${value(v)}</td></tr>`).join('')}
-      </tbody></table></div></details>`:''}
-    ${solverProfile([row])}`
+  if (!observed || (compliant && row.vehicles===observed.vehicles && row.distance===observed.distance)) return ''
+  return `<p>观测最短 <b>${value(observed.distance)} · ${value(observed.vehicles)} 车</b>（${seconds(observed.elapsed_ns)}）
+    · 车次上限 ${value(cap)} · ${compliant?'合规最佳 <b>'+value(row.distance)+' · '+value(row.vehicles)+' 车</b>':'没有合规解'}</p>`
 }
 
 const recordedDistance=n=>Number.isFinite(n)?n.toLocaleString('zh-CN',{
@@ -231,7 +189,6 @@ export function studyBaseline(plan) {
   const rows=instances(plan.baseline)
   return `<div class="scroll"><table><thead><tr><th>开发集实例</th>${columns}</tr></thead>
     <tbody>${rows.map(c=>`<tr><td>${h(c.name)}</td>${resultCells(c)}</tr>`).join('')}</tbody></table></div>
-    ${solverProfile(rows)}
     ${studySummary(plan)}`
 }
 
@@ -261,7 +218,7 @@ function routeList(record,dataset,version,instance) {
   const filename=[record.id,dataset,name,version].join('-')+'.json'
   return `<div class="line"><b>${h(version)} · ${h(name)}</b>
     <a class="secondary" download="${h(filename)}" href="data:application/json;charset=utf-8,${data}">下载当次解 JSON</a></div>
-    ${feedback?`<p class="note">${h(feedback)}</p>`:''}
+    ${feedback && instance.valid!==true?`<p class="note">${h(feedback)}</p>`:''}
     <details class="gh-routes"><summary>查看 ${routes.length} 条路线 · 客户访问顺序</summary>
       <ol>${routes.map(route=>`<li>${h(route.join(' → '))}</li>`).join('')}</ol></details>`
 }
@@ -298,7 +255,7 @@ export function studyResults(record,rows,chosen,state={}) {
     ${matrix(entries,names,name)}
     <div class="scroll"><table><thead><tr><th>选择版本</th>${columns}</tr></thead><tbody>${entries.map(row).join('')}</tbody></table></div>
     ${routeList(record,dataset,active.id,byName(active))}
-    ${record.study.algorithmMode==='full'?traceDetail(byName(active),byName(entries[0])):''}`
+    ${record.study.algorithmMode==='full'?routeComparison(byName(active),byName(entries[0])):''}`
 }
 
 export function studySummary(record) {

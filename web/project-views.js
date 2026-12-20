@@ -1,7 +1,7 @@
 import {displayObjective,legacyBenchmarkField,packingGap,packingLayout,signedPackingGap} from './curve.js'
 import {researchDetail} from './research.js'
 import {exploration,observations,statistics,versionSolution} from './exploration.js'
-import {candidateCheck,prepared,rules} from './preflight.js'
+import {candidateCheck,prepared} from './preflight.js'
 import {button, details, h, icon, option} from './ui.js'
 import {delivery,diff,evolution,number,singleDataset,statuses,stopReason} from './custom-results.js'
 import {elitePanel, phasedSearch, summary as searchSettings} from './strategy.js'
@@ -216,19 +216,6 @@ function zip(record,id,label,style='secondary') {
   return `<a class="${style}" download href="/api/projects/download?id=${encodeURIComponent(record.id)}&amp;pick=${encodeURIComponent(id)}">${h(label)} ${h(id)}</a>`
 }
 
-function assessment(record) {
-  const {config,testReport:test,frozen}=record
-  const live=record.status==='running'
-  const note=test?.reason || (!config.test ? '未提供独立测试集，泛化能力未验证。' :
-    live ? (record.frozen?'正在复评 '+record.frozen+'。':'等待冻结开发赢家。'):'独立测试集未验证。')
-  if (!config.test && !test) return ''
-  return `<details id="generalization"><summary>独立复评证据</summary>
-    <p>${test&&frozen?'冻结 '+h(frozen)+'。':h(note)}</p>
-    ${test ? comparison(test.baseline,test.candidate,'基线',frozen?'冻结版 '+frozen:'候选',record.study) : ''}
-    ${config.test?`<p class="note">${rules(config)}</p>`:''}
-    ${test&&!record.study?details('原始复评记录',test):''}</details>`
-}
-
 function phaseNote(record,row) {
   const phases={explore:'广泛探索',deepen:'深入优化',breakthrough:'突破停滞',refine:'精细收敛'}
   const reasons={initial:'初期试探',recent_gain:'近期有改善',failures:'近期重复或无效提案较多',
@@ -271,7 +258,7 @@ export function outcome(record,rows,row,version,studyState={}) {
   const routes=record.study?`<section id="gh-results" tabindex="-1">${studyResults(record,rows,row,studyState)}</section>`:''
   const technical=full&&record.technicalOverview?.report
   const results=delivery(record,rows,selected,downloads,'results')+
-    stabilityReview(record)+routes+assessment(record)
+    stabilityReview(record)+routes
   return `${delivery(record,rows,selected,downloads,'lead')}
     ${exploration(record,rows,row,evolution(record,rows,row),results,technical)}
     <details class="version-inspector">

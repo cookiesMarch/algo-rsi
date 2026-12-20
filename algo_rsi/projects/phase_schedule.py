@@ -60,8 +60,8 @@ def _remaining(record, events, valid):
         if environment.long_task(record["config"]):
             # The *last* turn must still have room for a full solve on admission.
             # Charge earlier turns at observed cost, conservatively until P01.
-            room = seconds - elapsed - environment.TURN_SECONDS
-            affordable = 1 + int(room / (cost or environment.TURN_SECONDS))
+            room = seconds - elapsed - environment.turn_seconds(record["config"])
+            affordable = 1 + int(room / (cost or environment.turn_seconds(record["config"])))
             left = min(left, affordable if room >= 0 else 0)
         elif cost > 0:
             # Ordinary searches have already admitted the current request.

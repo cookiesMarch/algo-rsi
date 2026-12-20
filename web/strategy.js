@@ -85,15 +85,31 @@ function entry(key, bounds) {
   return `<label>${labels[key]}${note}<input type="number" id="${key}" ${options}></label>`
 }
 
-// The evaluator or the sandbox sets this limit. Never use form data to raise it.
-export function configureSolve(fixedSeconds=null, seconds=null) {
-  field('solverSeconds').value=fixedSeconds??seconds??''
-  field('solve-settings').hidden=fixedSeconds==null && seconds==null
+// The project sandbox permits 1–3 seconds unless a registered runner owns the limit.
+const defaultSolveSeconds=3
+export function configureSolve(fixedSeconds=null, seconds=null, maxSolverSeconds=null) {
+  const control=field('solverSeconds')
+  control.readOnly=fixedSeconds!=null && maxSolverSeconds==null
+  control.value=control.readOnly?fixedSeconds:seconds??maxSolverSeconds??defaultSolveSeconds
+  control.max=maxSolverSeconds??fixedSeconds??defaultSolveSeconds
+  control.title=control.readOnly?'由项目运行环境固定':'可设置 1–'+control.max+' 秒'
   field('strategy')?.dispatchEvent(new Event('strategy:solve'))
 }
 
+export function solveConfig(meta) {
+  if (meta.fixedSeconds!=null && meta.maxSolverSeconds==null) return {}
+  const max=meta.maxSolverSeconds??defaultSolveSeconds
+  const seconds=field('solverSeconds').valueAsNumber
+  if (!Number.isInteger(seconds) || seconds<1 || seconds>max) {
+    field('advanced').open=true
+    throw Error('单次求解时间须为 1–'+max+' 秒的整数')
+  }
+  if (seconds===max && meta.config.solverSeconds==null) return {}
+  return {solverSeconds:seconds}
+}
+
 function reservation(seconds,solve,warningOnly=false) {
-  if (!seconds || solve!==200) return ''
+  if (!seconds || !solve || (warningOnly && solve!==200 && Number(field('solverSeconds')?.max)!==200)) return ''
   const reserve=90+solve+20
   return seconds<reserve?`总时长不足 ${reserve} 秒，无法启动一轮完整求解。`:
     warningOnly?'':`每轮启动前需剩余至少 ${reserve} 秒（提案 90 秒、求解 ${solve} 秒、校验与调度 20 秒）。`
@@ -102,14 +118,6 @@ function reservation(seconds,solve,warningOnly=false) {
 function usablePatience(strategy,max) {
   // The controller checks its iteration cap before patience.
   return strategy.patience>0 && strategy.patience<max
-}
-
-function migrationHint(s,cap) {
-  if (s.islands<2 || !s.migrationRate) return '迁移关闭'
-  // Islands receive attempts in turn and advance only on valid evaluations.
-  const first=(s.migrationInterval-1)*s.islands+1
-  if (first>cap || s.migrationInterval>s.iterations) return '当前上限内无法触发迁移'
-  return `最早第 ${first} 次尝试可触发迁移`
 }
 
 // Keep this calculation in step with custom.strategy.recommend_budget.
@@ -141,10 +149,10 @@ export function configure({bounds,maxCalls}) {
     </div>
     <div id="attempt-hint" role="status"></div>
     <details id="advanced"><summary>高级配置</summary>
-      <small id="preview"></small>
-      ${el.dataset?.qualitySearch!=null?
-        '<small id="solve-settings" hidden>单次求解时限 <output id="solverSeconds"></output> 秒</small>':''}
-      <div class="strategy-grid" id="iteration-setting">${entry('iterations',bounds)}</div>
+      <div class="strategy-grid" id="iteration-setting">
+        ${entry('iterations',bounds)}
+        ${el.dataset?.qualitySearch!=null?'<label>单次求解时间（秒）<input type="number" id="solverSeconds" min="1" step="1" required></label>':''}
+      </div>
       <h3>种群与精英</h3><div class="strategy-grid">${entries(['islands','population','archive','bins'])}</div>
       <h3>亲本采样<span id="proportions"></span></h3><div class="strategy-grid">${entries(['exploration','exploitation','weighted'])}</div>
       <h3>迁移与复现</h3><div class="strategy-grid">${entries(['migrationInterval','migrationRate','seed'])}</div>
@@ -221,8 +229,6 @@ export function configure({bounds,maxCalls}) {
       cap===s.iterations && !warning && !modeNotice && !s.patience
     hint.textContent=(valid ? rounds+details.join('') :
       '调用上限请输入 1–'+capLimit+' 的整数')+modeNotice
-    field('preview').textContent = [`${s.islands||'—'} 岛`, `种群 ${s.population||'—'}`,
-      `精英 ${s.archive||'—'}`, valid?migrationHint(s,cap):''].filter(Boolean).join(' · ')
   }
   el.addEventListener('strategy:project',({detail:{settings=null,editing=false}})=>{
     // Applying a designer edit re-inspects the same project without its local

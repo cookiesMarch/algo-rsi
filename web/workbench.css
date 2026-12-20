@@ -58,12 +58,12 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
 .strategy-head { flex-wrap:wrap; gap:6px 12px }
 .strategy-head h2 { font-size:16px; margin:0 }
 .strategy-head small { color:var(--muted) }
-#iteration-setting { margin-top:14px; grid-template-columns:minmax(0,190px) }
+#iteration-setting { margin-top:14px; align-items:end }
 .strategy-row { margin:16px 0; align-items:end; display:grid; grid-template-columns:1fr 1fr 2fr }
 .strategy-row small { align-self:end; padding-bottom:9px }
 #advanced,#advanced[open] { border:0; padding:0; margin:0 }
 #advanced summary { width:fit-content; font-weight:540; color:var(--accent); font-size:13px }
-#preview, #proportions { margin-left:14px; color:var(--muted); font-weight:400; font-size:12px }
+#proportions { margin-left:14px; color:var(--muted); font-weight:400; font-size:12px }
 #proportions.warn { color:var(--amber) }
 #advanced h3, #inspect h3 { font-size:14px; margin:20px 0 9px }
 .strategy-grid { display:grid; gap:14px; grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:6px }
@@ -151,7 +151,6 @@ input[type=number] { background:white; border:1px solid #cfd3e6; border-radius:7
   #launch { gap:8px; padding:14px 18px; flex-wrap:wrap }
   #launch .primary { padding:9px 15px }
   #launch small { display:none }
-  #preview { margin-left:7px }
   #studio.baseline nav { justify-content:flex-start }
   .record-row { padding:16px; gap:12px }
   .record-row b { font-size:14px }

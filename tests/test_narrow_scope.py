@@ -80,9 +80,15 @@ def test_marker_options_respect_original_boundaries():
         scope.validate_narrowing(files, config, original)
 
 
-def test_narrow_candidate_keeps_native_evaluation_and_replay(project, monkeypatch):
+@pytest.mark.parametrize("duration", [None, 2, 4])
+def test_narrow_candidate_keeps_native_evaluation_and_replay(
+    project, monkeypatch, duration
+):
     files, original = project
     config = original | {"targets": [FUNCTION]}
+    if duration:
+        config["solverSeconds"] = duration
+        scope.validate(files, config)
     changed = scope.preview(files, config)[FUNCTION].replace("0.15", "0.1")
     candidate = scope.apply(files, config, {FUNCTION: changed})
     partitions = []
@@ -91,7 +97,8 @@ def test_narrow_candidate_keeps_native_evaluation_and_replay(project, monkeypatc
         partitions.append(test)
         return _cases()
 
-    def solve(case, source, *, vehicle_cap=None, deadline=None):
+    def solve(case, source, *, vehicle_cap=None, deadline=None, seconds=5):
+        assert seconds == (duration or 5)
         routes = [list(range(1, 1001))]
         assert source.keys() == gh_e.MODULES
         if vehicle_cap is None:
@@ -123,6 +130,15 @@ def test_narrow_candidate_keeps_native_evaluation_and_replay(project, monkeypatc
     assert holdout["passed"]
     assert gh_e.assess(files, config, candidate, saved=holdout) == holdout
     assert partitions[-2:] == [True, True]
+    if duration:
+        assert baseline["solverSeconds"] == result["solverSeconds"] == duration
+        with pytest.raises(ValueError):
+            gh_e.replay(files, original | {"targets": [FUNCTION]}, baseline)
+        context = gh_e.proposal_context(files, baseline, config)
+        assert f"{duration} seconds" in context["protocol"]
+        assert "5-second" not in context["interfaces"]["interfaces.py"]
+    for invalid in (0, True, 2.5, 6):
+        assert not gh_e.matches(files, config | {"solverSeconds": invalid})
 
 
 def _plan(app, meta, config):
@@ -218,9 +234,12 @@ def test_reuse_cannot_widen_frozen_scope(project, tmp_path, monkeypatch, targets
         app.close()
 
 
-def test_downloaded_narrow_original_remains_registered(project, tmp_path):
+@pytest.mark.parametrize("seconds", [None, 2, 4, 5])
+def test_downloaded_narrow_original_remains_registered(project, tmp_path, seconds):
     files, original = project
     cfg = original | {"targets": [FUNCTION], "title": "窄选区"}
+    if seconds:
+        cfg["solverSeconds"] = seconds
     download = history.delivery_files(files, cfg)
     app = Workspace(tmp_path / "repo", tmp_path / "data", None)
     try:

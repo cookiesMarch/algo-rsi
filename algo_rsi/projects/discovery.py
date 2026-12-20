@@ -185,8 +185,10 @@ def _material(record, start, references, audit):
         }
     if autonomous and independent:
         experiment.update(
-            objective=gh_e.OBJECTIVE,
-            solverContract=gh_e.SOLVER_CONTRACT,
+            objective=gh_e.timed_text(gh_e.OBJECTIVE, record.get("config", {})),
+            solverContract=gh_e.timed_text(
+                gh_e.SOLVER_CONTRACT, record.get("config", {})
+            ),
             baselineCases=gh_e_discovery.baseline_comparison(baseline),
             suggestion=(
                 "Design a complete solver from the problem, constraints and "
@@ -217,8 +219,12 @@ def _material(record, start, references, audit):
         }
     )
     if autonomous:
-        experiment["objective"] = gh_e.OBJECTIVE
-        experiment["solverContract"] = gh_e.SOLVER_CONTRACT
+        experiment["objective"] = gh_e.timed_text(
+            gh_e.OBJECTIVE, record.get("config", {})
+        )
+        experiment["solverContract"] = gh_e.timed_text(
+            gh_e.SOLVER_CONTRACT, record.get("config", {})
+        )
         if adaptive:
             experiment["developmentEvidence"] = quality.research_feedback(record, start)
     else:
@@ -389,7 +395,7 @@ def sample(record, start, parent, references, *, read_regions=None):
         material["editableRegions"] = sorted(targets)
         experiment = material["experiment"]
         if "solverContract" in experiment:
-            experiment["solverContract"] = gh_e.SOLVER_CONTRACT.replace(
+            experiment["solverContract"] = experiment["solverContract"].replace(
                 "Implement algorithm.search", "External contract: algorithm.search"
             )
         if experiment["explorationType"] == "independent":

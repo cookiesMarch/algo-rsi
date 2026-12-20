@@ -57,7 +57,7 @@ def test_designer_first_preview_and_existing_judge_path(tmp_path):
         const preflight=prepared(plan,false)
         assert.doesNotMatch(preflight,/plan-definition|预检通过/)
         assert.doesNotMatch(preflight,/容量不得超过 5/)
-        assert.match(preflight,/搜索上限 30 秒 · 最多请求 2 次/)
+        assert.doesNotMatch(preflight,/查看发送范围|搜索上限 30 秒 · 最多请求 2 次/)
         assert.match(preflight,/自测通过后才能启动[\s\S]*data-act="start" disabled/)
         assert.match(confirmation(plan),/容量不得超过 5/)
 

@@ -5,7 +5,7 @@ import {closeCopilot,refreshCopilotState,openAssistant,checkMode,setCheckMode,lo
 import {businessGuards, h, icon, option} from './ui.js'
 import {sourceViewer,reuseNotice} from './frozen-source.js'
 import {splitOptions,splitDataset,bindLaunch,setLaunchActivity,clearLaunch,authorized,budget,grant,preflightError,remember,showStep,steps,header,frozenDefinition,frozenBaseline} from './workbench.js'
-import {configure,configureSolve} from './strategy.js'
+import {configure,configureSolve,solveConfig} from './strategy.js'
 import {revealSelection} from './lineage.js'
 import {mountExploration,setExplorationTab} from './exploration.js'
 import {versionStory} from './research.js'
@@ -330,7 +330,6 @@ function syncReview() {
   const seconds=$('#seconds').value
   const provider={codex:'Codex',qoder:'Qoder'}[state.index?.provider]??'待核对的供应商'
   $('#provider-limit').textContent=`${provider} 最多发起 ${$('#limit').value||'—'} 次请求`
-  $('#send-targets').textContent='可改范围 · '+(current.targets.join('、')||'尚未选择')
   const summary=[
     seconds>0?'搜索总时限 '+seconds+' 秒':'搜索总时长不限',
     '调用上限 '+$('#limit').value+' 次',
@@ -575,7 +574,7 @@ function setup(meta,{skipped,editing=false}={}) {
   setupChecks(meta)
   showScoreRule(meta,editing)
   if (!editing) $('#advanced').open=false
-  configureSolve(meta.fixedSeconds,config.solverSeconds)
+  configureSolve(meta.fixedSeconds,config.solverSeconds,meta.maxSolverSeconds)
   const defaults=meta.nativeSearch??null
   const saved=meta.reused?meta.reuse:meta.quickstart
   const settings=saved?{
@@ -674,9 +673,7 @@ function configInput(assistant=false) {
     throw Error('请选择 1–16 个可进化范围')
   }
   const {guards,searchGuards}=readGuards(state.meta,true)
-  if (!state.meta.fixedSeconds && state.meta.config.solverSeconds!=null)
-    config.solverSeconds=state.meta.config.solverSeconds
-  return {...config,targets,guards,searchGuards}
+  return {...config,...solveConfig(state.meta),targets,guards,searchGuards}
 }
 
 function updateDatasets() {
@@ -847,7 +844,37 @@ function sidebarControlKey(control) {
     [...control.childNodes].filter(node=>node.nodeType===3).map(node=>node.textContent).join('').trim()
 }
 
-function drawRun() {
+// A poll can add rows above the reader. Preserve the visible row and its offset.
+function readingPosition(article) {
+  const host=article.scrollHeight>article.clientHeight?article:document.scrollingElement
+  const top=host===article?article.getBoundingClientRect().top:0
+  const offset=host.scrollTop
+  const listOffset=article.querySelector('.program-table')?.scrollTop??0
+  if (!offset && !listOffset) return ()=>{}
+  const key=node=>node.id||node.dataset.row||node.dataset.detailKey||node.className
+  const selector='[data-row],.technical-stages [id^="story-"],#lineage,#chart,.detail-head,.version-inspector,#version-diff,[data-detail-key],.explore-tabs'
+  const anchors=()=>Array.from(article.querySelectorAll(selector)).filter(el=>el.getClientRects().length)
+  const visible=anchors().filter(el=>{
+    const rect=el.getBoundingClientRect()
+    const table=el.closest('.program-table')?.getBoundingClientRect()
+    return rect.bottom>Math.max(top,table?.top??0) && rect.top<Math.min(innerHeight,table?.bottom??innerHeight)
+  })
+  const first=visible.sort((a,b)=>Math.abs(a.getBoundingClientRect().top-top)-Math.abs(b.getBoundingClientRect().top-top))[0]
+  const y=first?.getBoundingClientRect().top
+  return ()=>{
+    host.scrollTop=offset
+    const list=article.querySelector('.program-table')
+    if (list) list.scrollTop=listOffset
+    const anchor=first && anchors().find(el=>key(el)===key(first))
+    if (anchor) {
+      const table=anchor.closest('.program-table')
+      if (table) table.scrollTop+=anchor.getBoundingClientRect().top-y
+      host.scrollTop+=anchor.getBoundingClientRect().top-y
+    }
+  }
+}
+
+function drawRun(poll=false) {
   const {record,pick,version,verified,stopping}=state
   const rows=versions(record)
   const row=inspectionRow(record,rows,pick)
@@ -858,6 +885,8 @@ function drawRun() {
   const detailKey=d=>d.dataset.detailKey??d.querySelector('summary').textContent
   const expanded=new Set(Array.from(article.querySelectorAll('details[open]'),detailKey))
   const scrollTop=article.scrollTop
+  const restore=poll?readingPosition(article):null
+  const codeScroll=poll?Array.from(article.querySelectorAll('pre'),el=>[el.scrollLeft,el.scrollTop]):[]
   const active=document.activeElement
   const sidebar=$('#run')
   const sidebarControls='summary,button[data-act],button[data-pick],a[href]'
@@ -897,7 +926,15 @@ function drawRun() {
     if (d.id!=='curve' && expanded.has(detailKey(d))) d.open=true
   }
   if (inspectorOpen && $('.version-inspector')) $('.version-inspector').open=true
-  if (tab===priorTab && stage>=2) article.scrollTop=scrollTop
+  if (tab===priorTab && stage>=2) {
+    article.scrollTop=scrollTop
+    if (restore) {
+      restore()
+      article.querySelectorAll('pre').forEach((el,i)=>{
+        if(codeScroll[i]) [el.scrollLeft,el.scrollTop]=codeScroll[i]
+      })
+    }
+  }
   if (area && active.hasAttribute('data-pick')) $(area+' [aria-pressed=true]')?.focus({preventScroll:true})
   if (focusSidebar!=null)
     Array.from(sidebar.querySelectorAll(sidebarControls)).find(el=>sidebarControlKey(el)===focusSidebar)?.focus({preventScroll:true})
@@ -913,7 +950,7 @@ async function select(record,pick,previous=null) {
   // A foreground selection takes priority over an in-flight poll.
   if (previous && (state.busy || interacting() || state.record!==previous || state.pick!==pick)) return
   Object.assign(state,{record,pick,version,versionId:row.id})
-  drawRun()
+  drawRun(!!previous)
 }
 
 async function refresh() {
@@ -925,7 +962,7 @@ async function refresh() {
   const row=inspectionRow(record,versions(record),pick)
   if (state.version && row.id===state.versionId) {
     state.record=record
-    drawRun()
+    drawRun(true)
   } else {
     await select(record,pick,old)
   }
@@ -1102,7 +1139,7 @@ form.addEventListener('input',({target})=>{
   if (state.plan) editDefinition()
   if (target.id==='bks') target.dataset.edited='1'
   if (optionalProblemFields.includes(target.id)) target.dataset.edited='1'
-  const checkInput=configFields.includes(target.id) && target.id!=='title'
+  const checkInput=target.id==='solverSeconds' || (configFields.includes(target.id) && target.id!=='title')
   if (checkInput || target.id==='trusted' ||
       $('#guards').contains(target)) invalidateTests()
   if (target.id==='evaluator') $('#observed').hidden=target.value!==state.meta?.config.evaluator || !$('#observed').textContent

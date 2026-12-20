@@ -129,7 +129,11 @@ def fixed_seconds(files):
 
 
 def long_task(config):
-    return config.get("environment", {}).get("solverSeconds") == NUMERIC_SECONDS
+    return "solverSeconds" in config.get("environment", {})
+
+
+def turn_seconds(config):
+    return TURN_SECONDS - NUMERIC_SECONDS + config["environment"]["solverSeconds"]
 
 
 def authorize(files, config):
@@ -152,7 +156,10 @@ def authorize(files, config):
                 config[k] for k in ("entry", "evaluator", "development", "direction")
             )
             or config.get("test")
-            or "solverSeconds" in config
+            or type(signature["solverSeconds"]) is not int
+            or type(config.get("solverSeconds", NUMERIC_SECONDS)) is not int
+            or not 1 <= signature["solverSeconds"] <= NUMERIC_SECONDS
+            or signature["solverSeconds"] != config.get("solverSeconds", NUMERIC_SECONDS)
             or any(
                 k.partition("#")[0] != profile.contract[0].partition(":")[0]
                 for k in config["targets"]
@@ -316,6 +323,10 @@ def prepare(files) -> dict:
 def activate(files, signature):
     """Only expose the environment if it reproduces the approved signature."""
     with _environment(files) as (observed, site):
+        if "solverSeconds" in observed:
+            seconds = signature.get("solverSeconds")
+            if type(seconds) is int and 1 <= seconds <= observed["solverSeconds"]:
+                observed["solverSeconds"] = seconds
         if signature != observed:
             raise ValueError("项目依赖环境与已确认签名不一致，请重新预检")
         yield site

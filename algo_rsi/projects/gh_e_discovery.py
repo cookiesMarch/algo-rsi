@@ -21,7 +21,7 @@ def behavior(result):
     """Fixed-scale MAP-Elites features. Never use the solver's diagnostic claims."""
     half = total = best_ns = 0
     rows = _rows(result)
-    budget = gh_e.SPEC["seconds"] * 10**9
+    budget = result.get("solverSeconds", gh_e.SPEC["seconds"]) * 10**9
     for row in rows:
         trace = row["observation"]["trace"]
         initial = trace[0][1]
@@ -36,12 +36,13 @@ def behavior(result):
 
 
 def performance(baseline, parent):
+    limit = parent.get("solverSeconds", gh_e.SPEC["seconds"])
     cases = []
     for index, (original, row) in enumerate(
         zip(_rows(baseline), _rows(parent), strict=True), 1
     ):
         trace = row["observation"]["trace"]
-        spent = min(row["runtime_ns"], gh_e.SPEC["seconds"] * 10**9)
+        spent = min(row["runtime_ns"], limit * 10**9)
         cases.append(
             {
                 "case": index,
@@ -54,12 +55,12 @@ def performance(baseline, parent):
                 "bestSeconds": round(trace[-1][0] / 1e9, 4),
                 "improvementPoints": len(trace) - 1,
                 "secondsWithoutImprovement": round((spent - trace[-1][0]) / 1e9, 4),
-                "distanceAtSeconds1To5": [
+                f"distanceAtSeconds1To{limit}": [
                     min(
                         (d / 10 for t, d, _ in trace if t <= second * 10**9),
                         default=None,
                     )
-                    for second in range(1, 6)
+                    for second in range(1, limit + 1)
                 ],
             }
         )
@@ -189,7 +190,7 @@ def submission_evidence(result: dict | None, baseline: dict | None = None) -> di
     breaches = (
         comparison.get("vehicleBreaches") if isinstance(comparison, dict) else None
     )
-    limit_ns = gh_e.SPEC["seconds"] * 10**9
+    limit_ns = result.get("solverSeconds", gh_e.SPEC["seconds"]) * 10**9
     observations = []
     originals = _rows(baseline) if baseline else [None] * len(rows)
     for row, original in zip(rows, originals, strict=True):

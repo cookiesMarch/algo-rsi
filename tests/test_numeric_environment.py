@@ -191,9 +191,13 @@ def evaluate(run,data):
 
 
 @mac
-def test_long_solver_and_judge_have_distinct_deadlines(monkeypatch):
+@pytest.mark.parametrize("duration", [200, 7, 2])
+def test_long_solver_and_judge_have_distinct_deadlines(monkeypatch, duration):
     files = scope.directory(PROJECT)
     cfg = intake.inspect(files)["config"] | {"environment": environment.prepare(files)}
+    if duration != 200:
+        cfg["solverSeconds"] = cfg["environment"]["solverSeconds"] = duration
+    assert environment.turn_seconds(cfg) == 110 + duration
     times = {}
 
     def clock(directory, target, value, deadline, **kwargs):
@@ -207,13 +211,13 @@ def test_long_solver_and_judge_have_distinct_deadlines(monkeypatch):
                 "metrics": {},
                 "feedback": "",
             }
-        assert kwargs["cpu_seconds"] == 200
+        assert kwargs["cpu_seconds"] == duration
         return 1
 
     monkeypatch.setattr(runner, "_execute", clock)
     task.score(files, cfg)
-    assert times["solver"] == pytest.approx(200, abs=0.1)
-    assert times["judge"] == pytest.approx(215, abs=0.1)
+    assert times["solver"] == pytest.approx(duration, abs=0.1)
+    assert times["judge"] == pytest.approx(duration + 15, abs=0.1)
 
 
 @mac

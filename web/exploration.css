@@ -101,12 +101,6 @@
   .explore-tabs { gap:14px; flex-wrap:wrap }
   .explore-tabs button { font-size:13px; padding-inline:0 }
 }
-.technical-overview { padding-top:12px }
-.technical-overview>header { margin:0 0 17px }
-.technical-overview>header h2 { font-size:clamp(24px,3vw,32px); letter-spacing:-.03em; margin:0 0 10px }
-.technical-overview>header p { max-width:76ch; font-size:16px; margin-bottom:10px }
-.technical-overview>section { margin-bottom:16px }
-.technical-overview>section>h2 { font-size:18px; margin:0 0 10px }
 .technical-stages { counter-reset:stage; list-style:none; padding:0; margin:0 0 12px }
 .technical-stages>li h3::before { counter-increment:stage; content:counter(stage,decimal-leading-zero) "  "; color:var(--blue); margin-right:6px }
 .technical-stages>li { padding:4px 0 13px; break-inside:avoid }
@@ -201,7 +195,7 @@
 .method-story p { font-size:15px; line-height:1.85 }
 .method-story .winning-path { margin:12px 0 6px }
 .method-story section { margin-top:24px }
-.method-story h3 { font-size:18px; margin-bottom:5px; line-height:1.5 }
+.method-story h3 { font-size:17px; font-weight:650; margin-bottom:5px; line-height:1.5 }
 .method-story .step-notes { margin-top:4px; font-size:14px; color:#4c5d72 }
 .method-story .cite { font-size:14px }
 .method-story b { margin-inline:4px; font-variant-numeric:tabular-nums }

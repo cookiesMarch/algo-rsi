@@ -294,14 +294,16 @@ def evaluate(
             pristine = files
         else:
             scope.tree(pristine)
-        long_run = solver_seconds == environment.NUMERIC_SECONDS
-        if long_run:
+        long_run = dependency_site is not None and environment.check_execution(
+            pristine, files, entry, evaluator, data, direction, dependency_site
+        )
+        if long_run or (
+            type(solver_seconds) is int and solver_seconds > scope.SOLVE_LIMIT
+        ):
             scope.check(
-                dependency_site is not None
+                long_run
                 and type(solver_seconds) is int
-                and environment.check_execution(
-                    pristine, files, entry, evaluator, data, direction, dependency_site
-                ),
+                and 1 <= solver_seconds <= environment.NUMERIC_SECONDS,
                 "单次求解时限与登记的任务不匹配",
             )
             seconds = solver_seconds

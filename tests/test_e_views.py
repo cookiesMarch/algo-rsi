@@ -58,13 +58,12 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
     render(r"""
     const authorization=confirmation(base)
     check(authorization,['可进化','只读','受保护','interfaces.py','operators.py',
-      '原始数据','独立测试集','评测器','可信基线的算子汇总','平台复核的候选求解时间',
-      '候选算法自报的运行统计仅在本地展示'])
+      '原始数据','独立测试集','评测器','可信基线的算子汇总','候选求解时间'])
     assert.doesNotMatch(authorization,/&lt;preview&gt;/)
     const page=planPage(base)
-    check(page,['查看发送范围','operators.py#module','ALNS V2','算法自报','修复','2.05 秒','并行 6 例','只验证时间窗变化'])
+    check(page,['ALNS V2','并行 6 例','只验证时间窗变化'])
     assert.doesNotMatch(page,/首轮发送预览|&lt;preview&gt;/)
-    assert.match(page,/&lt;contract&gt;/)
+    assert.doesNotMatch(page,/查看发送范围|&lt;contract&gt;/)
     check(confirmation({...base,candidateWorkers:2,solveSlots:1}),['2 份提案并行','1 个候选，批内 6 例并行'])
     check(confirmation({...base,study:null,candidateWorkers:2,solveSlots:2}),['可同时求解 2 个候选'])
     const rows=versions(record)
@@ -80,14 +79,12 @@ def test_registered_scope_and_preview_are_visible_before_authorizing():
 
 
 
-def test_solver_diagnostics_are_closed_and_initial_algorithm_is_scoped():
+def test_solver_diagnostics_are_omitted_and_initial_algorithm_is_scoped():
     render(r"""
     const rows=versions(record)
     for (const html of [planPage(base),researchDetail(record,rows[2]),
       studyResults(record,rows,rows[2])]) {
-      assert.match(html,/<details class="gh-profile"><summary>性能诊断 · 算法自报<\/summary>\s*<p>内部迭代 47 次/)
-      assert.match(html,/<li>修复 · 2.05 秒 · 48 次<\/li>/)
-      assert.doesNotMatch(html,/<meter|<li>初始化|<details[^>]*gh-profile[^>]*open/)
+      assert.doesNotMatch(html,/gh-profile|算法自报|性能诊断|内部迭代 47 次|修复 · 2.05 秒/)
     }
     const empty=evaluation(8)
     delete empty.artifacts.instances[0].profile
@@ -147,7 +144,8 @@ def test_route_detail_separates_observed_from_admissible_and_preserves_dataset()
     const rows=versions(record)
     const render=state=>studyResults(record,rows,rows[2],state)
     const html=render({})
-    check(html,['观测最短','6.7','3 车','合规最佳','车次上限','14.2','算法自报','修复','47'])
+    assert.doesNotMatch(html,/复核|gh-trace/)
+    check(html,['观测最短','6.7','3 车','合规最佳','车次上限','合规最佳 <b>8 · 2 车'])
     const held=render({dataset:'holdout'})
     assert.match(held,/held/)
     const saved=page=>JSON.parse(decodeURIComponent(page.match(/application\/json[^,]*,([^"]*)/)[1]))
@@ -172,16 +170,17 @@ def test_terminal_technical_overview_keeps_results_local_and_links_exact_parent_
     const run={...record,mode:'codex',technicalOverview:{status:'local',report,canGenerate:true}}
     const rows=versions(run)
     const html=outcome(run,rows,rows[2],{diff:'-one\n+two'})
-    check(html,['&lt;技术主题&gt;','结构化技术摘要','原始瓶颈','具体机制','技术取舍',
+    assert.doesNotMatch(html,/技术主题|结构化技术摘要|开发最佳如何形成|本地事实概述/)
+    check(html,['开发最佳的算法演进</h2>','原始瓶颈','具体机制','技术取舍',
       'data-pick="P02" data-technical-diff','P00 → P02 · 查看 Diff','id="version-diff"',
-      '本地事实概述','data-act="overview-preview"','独立复评未通过','保留基线 P00',
+      'data-act="overview-preview"','独立复评未通过','保留基线 P00',
       '+20.00%','−3.03%','+23.03 个百分点',
       '车次 2 → 2 ·','1/1 例距离缩短且未增车','0/1 例距离缩短且未增车'])
     assert.ok(html.indexOf('保留基线 P00')<html.indexOf('具体机制'))
     assert.equal((html.match(/保留基线 P00/g)||[]).length,1)
-    assert.doesNotMatch(html,/其他探索|下一步验证|配对复测/)
+    assert.doesNotMatch(html,/其他探索|下一步验证|配对复测|独立复评证据|原始复评记录/)
     assert.match(html,/<details class="measured-path"><summary>沿途实测与求解收敛/)
-    assert.match(html,/<details class="gh-profile"><summary>内部迭代 · 算法自报/)
+    assert.doesNotMatch(html,/算法自报|gh-profile|性能诊断/)
     assert.doesNotMatch(html,/<th>内部迭代|<details[^>]*gh-profile[^>]*open/)
     const summary=ledger({...run,elapsed:129.4,strategy:{seconds:180,iterations:40}},
       rows,rows[2],true,false,false)
@@ -199,17 +198,21 @@ def test_terminal_technical_overview_keeps_results_local_and_links_exact_parent_
       evaluation:evaluation(9),hypothesis:'另一方向的最优程序'}]}
     const story=outcome(alternate,versions(alternate),rows[2]).split('data-panel="overview"')[1].split('data-panel="tree"')[0]
     assert.doesNotMatch(story,/P05|另一方向的最优程序|有效旁支/)
-    for(const [status,expected] of [['ready','AI 技术总结'],['pending','生成中'],['failed','未完成']]) {
+    for(const [status,expected] of [['ready','具体机制'],['pending','生成中'],['failed','未完成']]) {
       const terminal={...run,technicalOverview:{status,report,canGenerate:false}}
       const view=outcome(terminal,rows,rows[2])
-      check(view,[expected])
+      check(view,[expected,'开发最佳的算法演进</h2>'])
+      assert.doesNotMatch(view,/技术主题|结构化技术摘要|开发最佳如何形成/)
       assert.doesNotMatch(view,/data-act="overview-preview"/)
     }
+    const showcase=outcome({...run,showcase:true},rows,rows[2])
+    check(showcase,['开发最佳的算法演进</h2>','+20.00%','具体机制','P00 → P02 · 查看 Diff'])
+    assert.doesNotMatch(showcase,/技术主题|结构化技术摘要|依据代码差异与实测记录整理|开发最佳如何形成/)
     const baseline={...run,best:'P00',frozen:null,testReport:null,events:[],
       technicalOverview:{status:'local',report:{...report,summary:'没有开发改善',stages:[]},canGenerate:true}}
     const only=versions(baseline)
     const view=outcome(baseline,only,only[0])
-    check(view,['没有开发改善','独立测试集未开封'])
+    check(view,['没有可确认的开发改善，保留基线','独立测试集未开封'])
     assert.doesNotMatch(view,/开发最佳如何形成|泛化差距|查看 Diff/)
     """)
 

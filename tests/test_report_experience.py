@@ -98,6 +98,8 @@ def test_local_overview_keeps_decisive_steps_on_best_path_and_respects_ai_cards(
             technicalOverview:{status,report}},rows,'评分').split('沿途实测')[0]
           const picks=html=>[...html.split('class="technical-stages"')[1].matchAll(/data-pick="(.*?)" data-technical-diff/g)].map(m=>m[1])
           const html=view('local')
+          assert.match(html,/<h2>开发最佳的算法演进<\/h2>/)
+          assert.doesNotMatch(html,/报告|摘要|开发最佳如何形成/)
           assert.deepEqual(picks(html),['v1','v2','v3','v4','v5','v6'])
           assert.equal(html.match(/<li>/g).length,4)
           assert.match(html,/退化 12/)

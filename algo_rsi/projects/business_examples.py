@@ -98,6 +98,10 @@ def lookup(files, config):
         return {}
     original = json.loads(files["rsi.json"])
     view = _CARDS[key].copy()
+    if key == "gh1000-e" and "solverSeconds" in config:
+        view["interface"] = view["interface"].replace(
+            "每例 5 秒", f"每例 {config['solverSeconds']} 秒"
+        )
     if original["goal"] != config.get("goal"):
         view.pop("goal", None)
     if original["description"] != config.get("description"):

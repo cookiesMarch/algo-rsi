@@ -247,7 +247,7 @@ def test_business_objective_and_method_story_follow_measured_ancestry():
         const rows=[{id:'P00',best:'P00',evaluation:baseline},
           {id:'P01',parent:'P00',best:'P01',elapsed:3,evaluation:e(2,33.33),hypothesis:'旁支'},
           {id:'P02',parent:'P00',best:'P01',elapsed:4,evaluation:e(1.9,36.66),
-            hypothesis:'保留候选集，可降低消耗。'},
+            hypothesis:'已有候选重复；改为保留候选集，先去重，可在缓存中复用。',change:{before:'',after:'def grouping(): pass'}},
           {id:'P03',parent:'P02',best:'P03',elapsed:8,evaluation:e(2.75,8.33),
             hypothesis:'引入缓存，并减少开销。',change:{before:'f(steps=90)',after:'f(steps=60)'}},
           {id:'P04',parent:'P03',best:'P03',elapsed:9,evaluation:e(undefined,10)},
@@ -280,12 +280,17 @@ def test_business_objective_and_method_story_follow_measured_ancestry():
         assert.match(programList(record,rows,rows[3]),/2.750000/)
         const report=r=>exploration(r,rows,rows[3],'','结果').split('class="method-story"')[1].split('data-panel="tree"')[0]
         const text=report(record)
+        assert.match(text,/模型观察 · 已有候选重复/)
+        assert.match(text,/提案思路 · 改为保留候选集，先去重/)
+        assert.match(text,/预期 · 可在缓存中复用/)
+        assert.doesNotMatch(text,/预期 · [；：]|Diff 涉及定义|单项改动的贡献/)
         assert.match(text,/P00[\s\S]+P02[\s\S]+P03/)
         assert.match(text,/1.900000 → 2.750000/)
         assert.match(text,/data-pick="P02" data-technical-diff/)
         assert.match(text,/steps<\/code> 从 90 调至 60/)
         assert.doesNotMatch(text,/限时重跑/)
-        assert.match(solutionReview(record,rows[3]),/复核保存的解得到 <b>2.75[\s\S]+重跑得到 <b>2.67/)
+        assert.doesNotMatch(solutionReview(record,rows[3]),/复核/)
+        assert.match(solutionReview(record,rows[3]),/重跑得到 <b>2.67/)
         assert.doesNotMatch(text,/P01|旁支|P04|P05|提案预期并/)
         for(const edit of [{version:'P01'},{saved:2.5},{metric:'other'},{rerun:null}])
           assert.doesNotMatch(solutionReview({...record,solutionReview:{...record.solutionReview,...edit}},rows[3]),/重跑得到/)
@@ -397,7 +402,8 @@ def test_reviewed_solution_badge_only_follows_the_verified_best():
         const solutionReview={version:'P07',metric:'value',saved:4,recheck:4,rerun:3}
         const r={status:'completed',config:{},best:'P07',solutionReview}
         const render=(record=r,result=evaluation,id='P07')=>candidateCheck(record,{id,evaluation:result})
-        assert.match(render(),/可行解[\s\S]*保存解已独立复核/)
+        assert.match(render(),/可行解/)
+        assert.doesNotMatch(render(),/复核/)
         assert.match(render({...r,status:'stopped'}),/可行解/)
         for(const change of [{version:'P08'},{metric:'missing'},{recheck:3},{saved:5},{rerun:null}])
           assert.doesNotMatch(render({...r,solutionReview:{...solutionReview,...change}}),/>可行解</)

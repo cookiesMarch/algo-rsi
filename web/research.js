@@ -1,7 +1,7 @@
 import {details,h} from './ui.js'
 import {nodeState,score} from './lineage.js'
 import {displayObjective} from './curve.js'
-import {solverConvergence,solverProfile} from './gh-results.js'
+import {solverConvergence} from './gh-results.js'
 
 const tasks={parameter:'参数微调',formula:'策略与公式',operator:'算子改写',combination:'分支组合',
   structure:'搜索流程',free:'自由探索',deepen:'深入现有机制',innovation:'算子与结构创新',independent:'独立设计'}
@@ -13,7 +13,6 @@ const arms={native:'原生采样',elite:'深入最优分支',diverse:'探索不�
 const levels={L1:'参数',L2:'策略',L3:'算子',L4:'搜索流程'}
 const valid=row=>score(row)!=null
 const percentage=x=>Number.isFinite(x)?+(x*100).toFixed(1)+'%':'—'
-const show=x=>Number.isFinite(x)?x.toLocaleString('zh-CN',{maximumFractionDigits:3}):'—'
 const cite=id=>`<button type="button" class="cite" data-pick="${h(id)}">${h(id)}</button>`
 const title=row=>h(tasks[row.explorationType]??row.explorationType??'')
 const components=row=>[...new Set(row.changedComponents?.length?row.changedComponents:row.changedFiles??[])]
@@ -105,14 +104,29 @@ function localStages(record,stages,chain,objective) {
     offset=end
     const stage=known.get(row.id)
     if (stage && stage.title!=='算法实现调整') return {...stage,versions}
-    const idea=fact.idea||row.research?.claim?.mechanism||''
-    const first=idea.split(/[。；！？,;]/,1)[0]
+    const idea=row.research?.claim?fact.idea||row.research.claim.mechanism:proposalParts(row).mechanism
+    const first=idea.split(row.research?.claim?/[。；！？,;]/:/[。；！？,;，]/,1)[0]
     const title=first.split(/，(?=可|以|有望|能|减少|提高|降低|避免|预期)/)[0]
     return {
       title:title?shorten(title,42):'版本 '+row.id+' 的代码变化',
       localChange:row.id, versions,
     }
   })
+}
+
+// Older proposals sometimes keep the observation and plan in one sentence.
+function proposalParts(row) {
+  const claim=row.research?.claim
+  if (claim) return claim
+  const text=concept(row)
+  const [first,rest]=text.split(/[；;。]\s*(?=(?:改为|改用|尝试|使用|采用|引入|通过|增加|先用|将))/u,2)
+  const idea=rest?text.slice(first.length+1).trim():text
+  const split=idea.search(/[，,；;。]\s*(?:可在|可以|可使|预期|有望|从而)/u)
+  return {
+    observation:rest?first:'',
+    mechanism:split<0?idea:idea.slice(0,split),
+    expected:split<0?'':idea.slice(split+1),
+  }
 }
 
 function stageList(record,cards,chain,objective) {
@@ -122,12 +136,10 @@ function stageList(record,cards,chain,objective) {
     const steps=chain.filter(row=>row.parent&&index.has(row.parent)&&stage.versions.includes(row.id)&&!used.has(row.id))
     if (!steps.length) return ''
     const local=index.get(stage.localChange)
-    const claim=local?.research?.claim
+    const claim=local?proposalParts(local):null
     const motivation=claim?.observation||stage.bottleneck
-    const idea=local?concept(local):''
-    const plan=idea.startsWith(stage.title)?idea.slice(stage.title.length).replace(/^，/,''):''
-    const mechanism=stage.mechanism||claim?.mechanism||(!plan&&idea!==stage.title?idea:'')
-    const expected=stage.assumption||claim?.expected||plan.replace(/^预期/,'').trim().replace(/^[\s。；！？,;]+$/,'')
+    const mechanism=stage.mechanism||claim?.mechanism
+    const expected=(stage.assumption||claim?.expected||'').trim().replace(/^(?:预期\s*)?[：:；;，,·\s]*/,'').replace(/^[。！？]+$/,'')
     const facts=steps.map(row=>{
       used.add(row.id)
       const fact=versionStory(record,row,index.get(row.parent),objective)
@@ -141,7 +153,7 @@ function stageList(record,cards,chain,objective) {
       ${motivation?`<p>${local?'模型观察 · ':''}${h(motivation)}</p>`:''}
       ${mechanism&&mechanism!==stage.title?`<p>${local?'提案思路 · ':''}${h(mechanism)}</p>`:''}
       ${expected&&expected!==mechanism?`<p class="technical-tradeoff">预期 · ${h(expected)}</p>`:''}
-      ${evidence&&!['已保存代码改动，查看 Diff','查看父子 Diff'].includes(evidence)?`<p><small>${evidence}</small></p>`:''}
+      ${evidence&&!evidence.startsWith('Diff 涉及')&&!['已保存代码改动，查看 Diff','查看父子 Diff'].includes(evidence)?`<p><small>${evidence}</small></p>`:''}
       <div class="technical-cites">${facts}</div>
       ${stage.tradeoff?`<p class="technical-tradeoff">${h(stage.tradeoff)}</p>`:''}</li>`
   }).join('')
@@ -160,21 +172,8 @@ export function technicalOverview(record,rows,scoreLabel=displayObjective(record
   }
   const winner=chain.at(-1)
   const cards=record.showcase||status==='ready'?report.stages:localStages(record,report.stages,chain,objective)
-  const baseline=chain[0]?.id==='P00'?chain[0]:null
-  const lead=resultLead(record,baseline,winner,objective)
-  const fallback=winner?.parent&&status!=='ready'&&!record.showcase&&
-    report.stages.every(stage=>stage.title==='算法实现调整')
-  const intro=fallback?'':h(report.summary)
-  const stages=stageList(record,cards,chain,objective)
+  const story=methodOverview(record,chain,objective,cards)
   const measured=chain.filter(valid)
-  const iterations=row=>{
-    const values=(row.evaluation?.artifacts?.instances??[]).map(item=>item.profile?.iterations)
-    return values.length>0 && values.every(Number.isFinite)?values.reduce((sum,n)=>sum+n,0):null
-  }
-  const iterationDetails=measured.flatMap(row=>{
-    const count=iterations(row)
-    return count==null?[]:[`<li>${cite(row.id)} · ${show(count)} 次</li>`]
-  }).join('')
   const stats=measured.map(row=>{
     const fact=versionStory(record,row,index.get(row.parent),objective)
     return `<tr><th scope="row">${cite(row.id)}</th><td>${h(objective.fmt(fact.after))}</td><td>${fact.difference}</td></tr>`
@@ -183,21 +182,15 @@ export function technicalOverview(record,rows,scoreLabel=displayObjective(record
   const testCount=record.testReport?.baseline?.artifacts?.instances?.length
   const sample=[devCount?'开发集 '+devCount+' 例':'',testCount?'独立测试集 '+testCount+' 例':'',
     record.study?.seed!=null?'求解种子 '+record.study.seed:''].filter(Boolean).join(' · ')
-  const source=record.showcase?'公开回放 · 依据代码差异与实测记录整理':status==='ready'?'AI 技术总结 · 版本与得分取自实验记录':
-    status==='pending'?'本地事实概述 · AI 技术总结生成中':
-    status==='failed'?'本地事实概述 · 本次 AI 技术总结未完成':'本地事实概述'
+  const notice=status==='pending'?'AI 技术总结生成中':status==='failed'?'本次 AI 技术总结未完成':''
   return `<div class="technical-overview stories">
-    <header><h2>${h(report.title)}</h2><p>${intro} ${lead}</p><small role="status">${source}</small></header>
-    ${winner?.parent?`<p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>row.parent?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>`:''}
-    ${stages?`<section><h2>开发最佳如何形成</h2>${stages}
-      <small>实测比较整版程序。单项改动的贡献待对照验证。</small></section>`:''}
+    ${story||`<header><h3>${winner?.id==='P00'?resultLead(record,winner,winner,objective):'获胜路径记录不完整'}</h3></header>`}
     <details class="measured-path"><summary>沿途实测与求解收敛</summary>
       ${stats?`<div class="scroll"><table><thead><tr><th>版本</th><th>${h(scoreLabel)}</th><th>相对父代</th></tr></thead><tbody>${stats}</tbody></table></div>`:''}
       ${solverConvergence(record,winner)}
-      ${iterationDetails?`<details class="gh-profile"><summary>内部迭代 · 算法自报</summary>
-        <p>仅展示各版本完整记录的逐例合计。</p><ul>${iterationDetails}</ul></details>`:''}
       ${sample?`<p class="technical-tradeoff">${h(sample)}。${testCount&&datasetRelation?h(datasetRelation):''}</p>`:''}
     </details>
+    ${notice?`<small role="status">${notice}</small>`:''}
     ${canGenerate?'<button type="button" class="secondary" data-act="overview-preview">预览并生成 AI 技术总结</button>':''}
   </div>`
 }
@@ -246,7 +239,6 @@ export function researchDetail(record,row,version,diagnostics='') {
     ${response!=null?details('结构化响应',response):''}
     ${Object.keys(metadata).length?details('提案回执 · 调用记录',metadata):''}
     ${!prompt&&row.promptSha256?details('提案上下文摘要 · SHA-256',row.promptSha256):''}
-    ${full?solverProfile(row.evaluation?.artifacts?.instances??[]):''}
   </details>`
 }
 
@@ -260,15 +252,15 @@ function resultLead(record,baseline,winner,objective) {
   return `开发集 ${cite(baseline.id)} → ${cite(winner.id)}，${fact.display}${percentage}。`
 }
 
-export function methodOverview(record,chain,objective) {
+export function methodOverview(record,chain,objective,cards=null) {
   const winner=chain.at(-1), base=chain[0]
-  if (!winner?.parent || base.id!=='P00') return ''
-  const stages=localStages(record,[],chain,objective)
+  if (!winner?.parent || base.parent!=null) return ''
+  const stages=cards??localStages(record,[],chain,objective)
   return `<div class="method-story">
     <header><h2>开发最佳的算法演进</h2><p>${resultLead(record,base,winner,objective)}</p></header>
     <p class="journey winning-path" aria-label="开发最佳路径">${chain.map(row=>row.parent?stepLink(row):cite(row.id)).join('<span class="arrow"> → </span>')}</p>
     ${stageList(record,stages,chain,objective)}
-    <small>提案记录描述改进思路。实测来自整版比较，单项改动的贡献待对照验证。</small></div>`
+  </div>`
 }
 
 // Only state changes visible in both literal diff excerpts. Other descriptions

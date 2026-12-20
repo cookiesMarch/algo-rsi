@@ -232,7 +232,11 @@ def prepare(
             == digest(fields.get("qualityContext"))
         )
     if native:
-        fields["study"] = native_study.SPEC
+        fields["study"] = (
+            native_study.spec(config)
+            if gh_study.full(native_study)
+            else native_study.SPEC
+        )
     elif study:
         fields["study"] = batch.SPEC
     if gh_study.full(native_study):
@@ -465,7 +469,7 @@ def controller(files, cfg, db, provider, *, native=False):
         if getattr(db, "asynchronous", False) and environment.long_task(cfg):
             # Keep the historical outer watchdog for the callback including
             # native prefetch. The sandbox enforces each individual solve.
-            engine.config.evaluator.timeout = environment.TURN_SECONDS * db.workers
+            engine.config.evaluator.timeout = environment.turn_seconds(cfg) * db.workers
         engine.start()
         try:
             yield engine, folder, reserved
@@ -559,7 +563,7 @@ class Trial:
             not reason
             and environment.long_task(self.cfg)
             and budget
-            and budget - seconds < environment.TURN_SECONDS
+            and budget - seconds < environment.turn_seconds(self.cfg)
         ):
             return "insufficient_time"
         return reason
@@ -1158,7 +1162,7 @@ class Trial:
                                     ),
                                     timeout=max(0, deadline - monotonic())
                                     if deadline is not None
-                                    else environment.TURN_SECONDS
+                                    else environment.turn_seconds(self.cfg)
                                     if environment.long_task(self.cfg)
                                     else 150,
                                 )

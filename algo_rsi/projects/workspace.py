@@ -404,6 +404,10 @@ class Projects:
             if record.get("study", {}).get("algorithmMode") == "full":
                 _visible_full_record(record)
             record.update(local_bks.view(self.app.data, key))
+            if record.get("testHash") and holdout_reuse.project_review(record):
+                usage = self.holdout_usage.count(record["testHash"])
+                if usage and usage["count"] > 1:
+                    record["holdoutReuse"] = usage
             if folder.parent == self.root and (
                 label := self.run_labels.get(record["id"])
             ):
@@ -569,6 +573,7 @@ class Projects:
                 and not meta.get("bound")
                 and meta["config"].get("targets")
             ):
+                result["maxSolverSeconds"] = result["fixedSeconds"]
                 result["allowedTargets"] = scope.target_options(files, meta["config"])
             if native:
                 settings = json.loads(files["strategy.json"])
@@ -694,7 +699,12 @@ class Projects:
                 "请核对并确认项目依赖",
             )
             if env["dependencies"] and not native:
-                config = config | {"environment": environment.prepare(files)}
+                signature = environment.prepare(files)
+                if "solverSeconds" in signature:
+                    signature["solverSeconds"] = scope.solve_limit(
+                        config, signature["solverSeconds"]
+                    )
+                config = config | {"environment": signature}
             if path == "selftest":
                 check(
                     not native,

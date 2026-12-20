@@ -35,7 +35,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
     return {badge:badge('通过校验 '+count+' / '+expected+' 例'),detail:''}
   }
   if (typeof host?.passed==='boolean') {
-    const source=host.source+' · '+(host.passed?'可行性检查通过':host.reason)
+    const source=host.passed?'可行性检查通过':host.reason
     return verified(host.passed,source+'。'+(host.checks??[]).join('、'))
   }
   const checked=artifact?.checked===true && typeof artifact.passed==='boolean'
@@ -45,10 +45,10 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
       id===record.best && typeof review.metric==='string' && review.metric &&
       [review.saved,review.recheck,review.rerun].every(Number.isFinite) &&
       review.saved===review.recheck && evaluation.metrics?.[review.metric]===review.saved)
-    return verified(true,'保存解已独立复核，评测器检查通过。重跑结果见最终结果。')
+    return verified(true,'评测器检查通过。')
   if (checked && (record.trustedBenchmark || record.userRules) && !evaluation.searchGuard &&
       (evaluation.valid || !artifact.passed) && proof?.version!==1) {
-    const origin=record.trustedBenchmark?'固定校验器复核':'按用户规则'
+    const origin=record.trustedBenchmark?'固定校验器检查':'按用户规则'
     const rules=Array.isArray(artifact.checks)?artifact.checks.join('、'):''
     return verified(artifact.passed,origin+(artifact.passed?'通过':'未通过')+' · '+(rules||evaluation.feedback||'未记录逐项明细'))
   }
@@ -85,7 +85,7 @@ function feasibility(record,evaluation,baseline=false,id='P00') {
   }
   const label=status==='waived'?'无需检查 · 已确认':status==='missing'?'未配置检查 · 可行性未验证':'可行性未验证'
   const declared=proof?.kind==='declared'||(!baseline && record.config && checked)
-  const note=declared?'评测器自报'+((checked?artifact.passed:status==='passed')?'通过':'未通过')+'，尚未独立核实。':
+  const note=declared?'评测器自报'+((checked?artifact.passed:status==='passed')?'通过':'未通过')+'。':
     baseline||status==='missing'||status==='waived'?known?.note:
     known?'规则来源于冻结的评测配置。本版本缺少逐项执行证据。':''
   return {badge:badge(label),detail:checkDetails({
@@ -188,10 +188,10 @@ export function baselineReport(record,open=false,detail='',solution='',live=null
   const time=measured?(preflight.durationMs<1000?preflight.durationMs+' ms':(preflight.durationMs/1000).toFixed(2)+' 秒'):null
   const definition=experiment??config
   const entries=definition?[definition.entry,definition.evaluator]:['solve(case)','evaluate(case, result)']
-  const checks=native?['本机运行环境','锁定文件','开发数据','原版路线复核']:
+  const checks=native?['本机运行环境','锁定文件','开发数据']:
     ['依赖','入口','编译','求解','开发数据','评测器试跑']
   const runLabel=record.study?.kind==='pyvrp'?'预检通过 · 已复用原版 5 秒基线':
-    native?'预检通过 · 已实测原版 5 秒基线':check.badge?'预检通过 · 基线已运行':'预检通过'
+    native?'预检通过 · 已实测原版 '+record.study.seconds+' 秒基线':check.badge?'预检通过 · 基线已运行':'预检通过'
   const ran=measured && baseline.valid===true
   const status=ran
     ? '<ul class="preflight-steps" aria-label="运行预检">'+checks.map(k=>'<li>'+icon('check')+h(k)+'</li>').join('')+'</ul>'
@@ -252,12 +252,6 @@ export function rules(config,plan) {
   return search.length ? '搜索相对开发基线要求 '+search.join('、')+'。'+review : review
 }
 
-function holdoutReuse({holdoutReuse: use}) {
-  if (!use) return ''
-  const matching=use.scope==='project'?'按测试文件内容匹配':'按已解析的测试实例匹配'
-  return `<p class="${use.count?'warn':'note'}">本机可见历史中，同一独立测试集已用于 ${h(use.count)} 个实验的复评（${matching}）。${use.count?'反复依据复评结果调参会削弱独立性，最终验收可换一份新的独立测试集。':''}</p>`
-}
-
 function holdout(plan) {
   const {config,testCount,testHash,testSha256}=plan
   if (!(config?config.test:testCount)) {
@@ -269,7 +263,6 @@ function holdout(plan) {
   const text=config?rules(config,plan):`独立测试集 ${h(testCount)} 例。总分须严格改善，任一例退化就保留基线。`
   return `<div class="holdout">${text}
     <p>${isNativeStudy(plan.study)?'搜索完成后，若出现开发赢家则冻结该版本再复评。':'至少两轮有效迭代且出现开发赢家后，冻结赢家再复评。'}</p>
-    ${holdoutReuse(plan)}
     ${plan.study?.holdoutReusedFrom==='B'?'<p>独立测试集与实验 B 共用，C 冻结前保持封存。</p>':''}
     ${testHash||testSha256?details('独立测试集 SHA-256',testHash??testSha256):''}</div>`
 }
@@ -331,7 +324,7 @@ function scopePreview(plan) {
     modules?['可进化 · 整个模块',targets.map(t=>t.split('#')[0]).join('、')]:['可进化范围',targets.join('、')],
     ['只读接口',interfaces.join('、')],
     ['受保护 · 不发送','固定入口、计时器、评测器、原始数据、独立测试集和路线']
-  ])+`<p>后续提案还可使用父代和参考版本、历史改动与假设、开发集逐例车次与距离、平台复核的候选求解时间和收敛轨迹、可信基线的算子汇总及失败原因。候选算法自报的运行统计仅在本地展示。</p>
+  ])+`<p>后续提案还可使用父代和参考版本、历史改动与假设、开发集逐例车次与距离、候选求解时间和收敛轨迹、可信基线的算子汇总及失败原因。</p>
     ${qualityPreview(plan)}
     ${selection(plan)}${proposalPreview(plan)}`
 }
@@ -404,22 +397,6 @@ export function launchIssue(plan) {
   return ''
 }
 
-function launchPreview(plan) {
-  const provider={codex:'Codex',qoder:'Qoder'}[plan.provider]??'供应商待确认'
-  const seconds=plan.strategy?.seconds
-  const duration=seconds===0?'不限':seconds && seconds%60===0?seconds/60+' 分钟':seconds?seconds+' 秒':'待确认'
-  const references=plan.qualityContext?.referenceLimit
-  const feedback=plan.study?.algorithmMode==='full'?
-    '可包含匿名分例指标、约束余量、求解耗时、收敛轨迹与失败原因。':
-    '可包含开发分、约束余量、求解耗时和失败原因。'
-  return `<details class="launch-preview"><summary>查看发送范围</summary>
-      <p><b>${h(provider)}</b> · 搜索上限 ${h(duration)} · 最多请求 ${h(plan.limit??'—')} 次（失败计次）</p>
-      <p>请确认代码和反馈不含敏感信息。后续请求可引用本次实验的授权改动、假设和评测摘要${Number.isInteger(references)?'，每次最多参考 '+references+' 个版本':''}。${feedback}</p>
-      <h3>可修改代码</h3>${selection(plan)}
-      ${proposalPreview(plan)}
-    </details>`
-}
-
 export function prepared(plan,busy,detail='',solution='') {
   const {config}=plan
   const params=plan.inputs??plan
@@ -434,10 +411,10 @@ export function prepared(plan,busy,detail='',solution='') {
     </section>
   </section>`
   const issue=launchIssue(plan)
-  const details=(blocked?'':selftestSummary(plan))+businessGuards(config,plan)+launchPreview(plan)
+  const details=(blocked?'':selftestSummary(plan))+businessGuards(config,plan)
   return `<section class="plan-page">
     ${baselineReport(plan,true,detail,solution,{issue,details})}
-    ${config.test && plan.holdoutReuse?.count?holdoutReuse(plan):''}${warning}
+    ${warning}
     ${blocked?selftestSummary(plan):''}
     ${issue?`<p role="alert" class="warn">${h(issue)} 请返回「实验定义」核对并修正。</p>`:
       `<p role="status" data-launch-busy class="warn"${busy?'':' hidden'}>已有实验运行中，结束后可开始进化。</p>`}

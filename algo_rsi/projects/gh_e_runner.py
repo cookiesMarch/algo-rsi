@@ -172,7 +172,8 @@ def _stream(proc, request, start_ns, end_ns):
             return [], "format"
 
 
-def _run(files, request, deadline=None):
+def _run(files, request, deadline=None, limit_ns=_LIMIT_NS):
+    limit_ns = min(limit_ns, _LIMIT_NS)
     if deadline is not None and monotonic() >= deadline:
         return [], "timeout", 0
     try:
@@ -208,11 +209,11 @@ def _run(files, request, deadline=None):
                     if request is None:
                         return [], None, 0
                     start = monotonic_ns()
-                    cutoff = start + _LIMIT_NS
+                    cutoff = start + limit_ns
                     if deadline is not None and cutoff > int(deadline * 1e9):
                         return [], "timeout", 0
                     frames, status = _stream(proc, request, start, cutoff)
-                    return frames, status, min(_LIMIT_NS, monotonic_ns() - start)
+                    return frames, status, min(limit_ns, monotonic_ns() - start)
                 finally:
                     if proc.poll() is None:
                         proc.kill()
@@ -343,15 +344,16 @@ def _decode_evidence(value):
         raise ValueError("ALNS 路线证据格式错误") from exc
 
 
-def solve(row, files, *, vehicle_cap=None, deadline=None, seed=_SEED):
-    """Charge candidate initialization and search to one five-second host clock."""
+def solve(row, files, *, vehicle_cap=None, deadline=None, seed=_SEED, seconds=5):
+    """Charge candidate initialization and search to the same host clock."""
+    check(type(seconds) is int and 1 <= seconds <= 5)
     check(vehicle_cap is None or type(vehicle_cap) is int and 0 < vehicle_cap <= 1000)
     check(gh_e_child.valid_seed(seed), "ALNS 种子须为无符号 64 位整数")
     validate(files)
     parsed = gh_e._judge().parse(row)
     metadata = {key: parsed[0][key] for key in ("SERVICE_TIME", "CAPACITY", "VEHICLES")}
     frames, status, runtime_ns = _run(
-        files, [[metadata, *parsed[1:]], seed, vehicle_cap], deadline
+        files, [[metadata, *parsed[1:]], seed, vehicle_cap], deadline, seconds * 10**9
     )
     routes = [(stamp, payload) for tag, stamp, payload in frames if tag == "route"]
     profile = next((_profile(value) for tag, _, value in frames if tag == "done"), {})
@@ -360,7 +362,7 @@ def solve(row, files, *, vehicle_cap=None, deadline=None, seed=_SEED):
     )
 
 
-def replay_row(row, saved, *, vehicle_cap=None, seed=_SEED):
+def replay_row(row, saved, *, vehicle_cap=None, seed=_SEED, seconds=5):
     """Reapply the fixed judge and the business frontier to the saved routes."""
     check(vehicle_cap is None or type(vehicle_cap) is int and 0 < vehicle_cap <= 1000)
     check(gh_e_child.valid_seed(seed), "ALNS 种子须为无符号 64 位整数")
@@ -378,7 +380,9 @@ def replay_row(row, saved, *, vehicle_cap=None, seed=_SEED):
         )
         check(
             type(runtime_ns) is int
-            and 0 <= runtime_ns <= _LIMIT_NS
+            and type(seconds) is int
+            and 1 <= seconds <= 5
+            and 0 <= runtime_ns <= seconds * 10**9
             and status in (None, "timeout", "format", "memory", "execution")
             and isinstance(frames, list)
             and len(frames) <= gh_e_child.MAX_PUBLISHES

@@ -72,7 +72,7 @@ def score(files, config, candidate=None, *, test=False, site=None, solve_times=N
             data,
             config["direction"],
             pristine=sources(files),
-            solver_seconds=environment.NUMERIC_SECONDS
+            solver_seconds=config["environment"]["solverSeconds"]
             if environment.long_task(config)
             else scope.solve_limit(config),
             dependency_site=dependency_site,

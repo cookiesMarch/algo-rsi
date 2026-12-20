@@ -18,7 +18,7 @@ def render(script):
         text=True,
         input="""
         import assert from 'node:assert/strict'
-        import {configure,configureSolve,summary,progress,strategyInput} from './web/strategy.js'
+        import {configure,configureSolve,solveConfig,summary,progress,strategyInput} from './web/strategy.js'
         import {confirmation} from './web/preflight.js'
         """
         + "const search="
@@ -38,7 +38,7 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
           dispatchEvent:ev=>events[ev.type](),
           querySelectorAll:()=>[]
         }
-        for(const name of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions','preview']){
+        for(const name of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions']){
           nodes['#'+name]={id:name,value:'',get valueAsNumber(){return Number(this.value)},classList:{toggle(){}}}
         }
         nodes['#limit'].value=2
@@ -54,11 +54,11 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/单次求解/)
         nodes['#seconds'].value=360
         nodes['#target'].value=0
-        nodes['#solve-settings']={}
-        nodes['#solverSeconds']={}
+        nodes['#solverSeconds']={get valueAsNumber(){return Number(this.value)}}
         configureSolve(null,1)
         assert.equal(nodes['#limit'].value,2)
         assert.equal(nodes['#solverSeconds'].value,1)
+        assert.equal(nodes['#solverSeconds'].readOnly,false)
         assert.deepEqual(strategyInput(),{...search.presets.quick,iterations:2,patience:0,migrationInterval:2,
           islands:1,population:3,archive:1,migrationRate:0,seconds:360,target:0})
         assert.match(nodes['#attempt-hint'].textContent,/最多 2 轮有效迭代/)
@@ -71,7 +71,6 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
           islands:2,population:11,archive:3,migrationInterval:2,seconds:360,target:null})
         assert.match(nodes['#attempt-hint'].textContent,/最多 10 轮/)
         assert.doesNotMatch(nodes['#attempt-hint'].textContent,/单次求解/)
-        assert.match(nodes['#preview'].textContent,/2 岛.*最早第 3 次尝试可触发迁移/)
         for (const limit of [11,51,201,search.maxCalls]) {
           nodes['#limit'].value=limit
           events.input({target:nodes['#limit']})
@@ -96,10 +95,17 @@ def test_budget_drives_iterations_and_population_without_hidden_preset_limits():
         assert.equal(strategyInput().patience,0)
         configureSolve(5)
         assert.equal(nodes['#solverSeconds'].value,5)
-        assert.equal(nodes['#solve-settings'].hidden,false)
+        assert.equal(nodes['#solverSeconds'].readOnly,true)
         configureSolve()
-        assert.equal(nodes['#solverSeconds'].value,'')
-        assert.equal(nodes['#solve-settings'].hidden,true)
+        assert.equal(nodes['#solverSeconds'].value,3)
+        assert.deepEqual(solveConfig({config:{}}),{})
+        nodes['#solverSeconds'].value=2
+        assert.deepEqual(solveConfig({config:{}}),{solverSeconds:2})
+        nodes['#solverSeconds'].value=4
+        nodes['#advanced']={}
+        assert.throws(()=>solveConfig({config:{}}),/单次求解时间/)
+        assert.equal(nodes['#advanced'].open,true)
+        assert.equal(nodes['#solverSeconds'].readOnly,false)
     """)
 
 
@@ -155,7 +161,7 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
           dispatchEvent:ev=>events[ev.type](ev),
           querySelectorAll:()=>[]
         }
-        for(const name of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions','preview']){
+        for(const name of [...Object.keys(search.presets.quick),'limit','attempt-hint','proportions']){
           nodes['#'+name]={id:name,value:'',get valueAsNumber(){return Number(this.value)},
             classList:{toggle(){}}}
         }
@@ -164,7 +170,27 @@ def test_registered_distance_study_budget_resets_when_switching_to_ordinary_proj
         configure(search)
         const [basic,advanced]=nodes['#strategy'].innerHTML.split('id="advanced"')
         assert.doesNotMatch(basic,/solverSeconds/)
-        assert.match(advanced,/单次求解时限.*id="solverSeconds"/)
+        assert.doesNotMatch(advanced,/id="preview"|solve-settings|单次求解时限|最早第/)
+        assert.match(advanced,/id="iteration-setting"[^]*id="iterations"[^]*单次求解时间（秒）[^]*id="solverSeconds"/)
+        nodes['#solverSeconds']={get valueAsNumber(){return Number(this.value)}}
+        nodes['#seconds'].value=120
+        configureSolve(200)
+        assert.equal(nodes['#solverSeconds'].readOnly,true)
+        assert.equal(nodes['#solverSeconds'].value,200)
+        assert.deepEqual(solveConfig({fixedSeconds:200,config:{}}),{})
+        assert.match(nodes['#attempt-hint'].textContent,/总时长不足/)
+        nodes['#advanced']={}
+        for(const cap of [5,200]) {
+          configureSolve(cap,2,cap)
+          assert.equal(nodes['#solverSeconds'].readOnly,false)
+          const meta={fixedSeconds:cap,maxSolverSeconds:cap,config:{}}
+          nodes['#solverSeconds'].value=2
+          assert.deepEqual(solveConfig(meta),{solverSeconds:2})
+          nodes['#solverSeconds'].value=cap+1
+          assert.throws(()=>solveConfig(meta),/单次求解时间/)
+        }
+        configureSolve(5)
+        assert.doesNotMatch(nodes['#attempt-hint'].textContent,/总时长不足/)
         events['strategy:project']({detail:{settings:{objective:'totalDistance',limit:2000,maxCalls:2000,
           maxIterations:600,strategy:{...search.presets.standard,iterations:80,seconds:3600,patience:12}}}})
         assert.equal(nodes['#limit'].max,2000)

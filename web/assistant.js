@@ -240,7 +240,7 @@ function objectiveFields() {
   const control=solveControl()
   if (state.objective==='quality' && !control) return ''
   const first=state.objective==='quality'
-    ? `<p>求解上限 ${h(control.value)} 秒 · 项目固定</p>`
+    ? `<p>求解上限 ${h(control.value)} 秒${control.disabled||control.readOnly?' · 项目固定':''}</p>`
     : `<label>${spec.first}<textarea id="assistant-objective-first" rows="1" maxlength="350">${h(a)}</textarea></label>`
   return `${first}
     <label>${spec.second}<textarea id="assistant-objective-second" rows="1" maxlength="350">${h(b)}</textarea></label>

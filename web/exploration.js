@@ -142,10 +142,9 @@ export function solutionReview(record,winner) {
   const {read,label,metric}=displayObjective(record)
   if (review.version!==winner.id || review.metric!==metric || review.saved!==read(winner) ||
       ![review.saved,review.recheck,review.rerun].every(Number.isFinite)) return ''
-  return `<section class="solution-check"><h3>保存结果与限时重跑</h3>
-    <p>${link(winner)} 原始${h(label)} ${h(review.saved)}，独立复核保存的解得到 <b>${h(review.recheck)}</b>。
-    同版代码限时重跑得到 <b>${h(review.rerun)}</b>。</p>
-    <p class="note">${review.rerun!==review.saved?'重跑结果与原记录不同。':''}保存解复核仅检验该解，限时重跑无法保证得到同样的结果。${record.showcase?'公开回放未包含完整复算所需的原始材料。':'完整实验的复算状态请查看离线复算。'}</p></section>`
+  if (review.saved!==review.recheck) return `<p class="warn">${link(winner)} 保存结果与原始评分不一致。</p>`
+  if (review.rerun===review.saved) return ''
+  return `<p class="note">${link(winner)} 限时重跑得到 <b>${h(review.rerun)}</b>，与原始${h(label)} ${h(review.saved)} 不同。</p>`
 }
 
 function datasetComparison(record,winner) {
@@ -240,6 +239,7 @@ export function datasetResults(record,winner,label,status,compact=false) {
   </div>
   ${gap==null?'':`<p class="gap-note"><strong>泛化差距 ${sign(gap)} 个百分点</strong>
     <span>${alreadyRate?'开发集与独立测试集的平均距离改善率之差。':'开发集改善率减去独立测试集改善率。'}</span></p>`}
+  ${record.holdoutReuse?.count>1?`<p class="note">本机有 ${h(record.holdoutReuse.count)} 个实验用同一测试集复评，结果仅反映这组数据上的表现。</p>`:''}
   ${bksSummary(record,winner.evaluation)}
   ${note?`<p class="note">${h(note)}</p>`:''}`
 }
@@ -422,10 +422,9 @@ export function mountExploration(article,record,rows,chosen) {
   mountCurve(article,rows,chosen,record)
   const group=article.querySelector('.explore')
   if (!group) return
-  if (view?.id!==record.id || (view.status==='running' && record.status!=='running' && view.tab==='tree')) {
+  if (view?.id!==record.id) {
     setExplorationTab(record.status==='running'?'tree':'overview',record.id)
   }
-  view.status=record.status
   const showTree=mountTree(group,record.id,chosen.id)
   const list=group.querySelector('[data-panel="programs"]')
   const drawList=()=>{list.innerHTML=programList(record,rows,chosen,view.sort,view.filter)}

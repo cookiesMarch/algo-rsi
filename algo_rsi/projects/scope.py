@@ -55,13 +55,24 @@ def _check_size(path, size, total):
     )
 
 
-def solve_limit(config):
-    seconds = config.get("solverSeconds", SOLVE_LIMIT)
+def solve_limit(config, maximum=SOLVE_LIMIT):
+    seconds = config.get("solverSeconds", maximum)
     check(
-        type(seconds) is int and 1 <= seconds <= SOLVE_LIMIT,
-        "单次求解时限须为 1–3 秒的整数",
+        type(seconds) is int and 1 <= seconds <= maximum,
+        f"单次求解时限须为 1–{maximum} 秒的整数",
     )
     return seconds
+
+
+def project_limit(files, config):
+    from . import environment, gh_e
+
+    if "solverSeconds" in config:
+        maximum = environment.fixed_seconds(files)
+        if not maximum and gh_e.matches(gh_e.original_snapshot(files, config), config):
+            maximum = gh_e.SPEC["seconds"]
+        return solve_limit(config, maximum or SOLVE_LIMIT)
+    return solve_limit(config)
 
 
 def check(ok, message="请核对代码库配置"):
@@ -219,7 +230,7 @@ def inspect(files):
             entries.extend(points)
     cfg = manifest(files)
 
-    solve_limit(cfg)
+    project_limit(files, cfg)
     datasets = [
         name
         for name in files
@@ -386,7 +397,7 @@ def validate(files, cfg, *, replay=False):
     from . import generated
 
     check(isinstance(cfg, dict) and REQUIRED <= cfg.keys() <= FIELDS | {"environment"})
-    solve_limit(cfg)
+    project_limit(files, cfg)
     validate_definition_text(cfg)
     for k in REQUIRED - {"targets", "guards"}:
         v = cfg[k]

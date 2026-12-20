@@ -124,7 +124,7 @@ def summarize(record: dict, evaluation: dict | None) -> dict:
         constraints = _circle_feedback(evaluation)
     elif (
         evaluation
-        and record.get("study") == gh_e.SPEC
+        and record.get("study") == gh_e.spec(record.get("config", {}))
         and record.get("snapshot") == gh_e.PROJECT_SHA
     ):
         constraints = _vehicle_feedback(record.get("baseline", {}), evaluation)

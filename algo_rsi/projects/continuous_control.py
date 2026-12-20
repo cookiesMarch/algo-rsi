@@ -268,7 +268,7 @@ class NativeJournal(Journal):
             waves = pending // self.record.get("solveSlots", 1) + 1
             if (
                 environment.long_task(self.trial.cfg)
-                and remaining < environment.TURN_SECONDS * waves
+                and remaining < environment.turn_seconds(self.trial.cfg) * waves
             ):
                 return
         view, turn = _request(self.trial, i)
