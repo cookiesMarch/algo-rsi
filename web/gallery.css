@@ -12,4 +12,5 @@
 .catalog-trash span { flex:1; overflow-wrap:anywhere }
 .catalog-dialog input { display:block; margin-top:8px; width:100% }
 .catalog-dialog .cancel { margin-left:auto }
-.catalog-dialog .remove { color:#ad2727 }
+.catalog-trash [data-purge],.catalog-dialog .remove { color:#ad2727 }
+.catalog-trash button { flex-shrink:0 }

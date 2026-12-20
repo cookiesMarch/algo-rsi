@@ -75,6 +75,12 @@ def test_showcase_and_existing_links():
         catalog['example:circle'].removed=true
         assert.doesNotMatch(examples({...index,catalog}),/source=circle/)
         assert.match(examples({...index,catalog}),/data-restore="example:circle"/)
+        assert.match(examples({...index,catalog}),/data-purge="example:circle"[^>]*>彻底删除/)
+        assert.ok(historyList({...uploads,catalog},registered,{}).includes('data-purge="project:'+saved.id+'"'))
+        catalog['example:circle'].purged=true
+        catalog['project:'+saved.id].purged=true
+        assert.doesNotMatch(examples({...index,catalog}),/source=circle|新名字|已删除/)
+        assert.doesNotMatch(historyList({...uploads,catalog},registered,{}),new RegExp(saved.id+'|已删除'))
         """,
         cwd=Path(__file__).resolve().parents[1],
         text=True,
@@ -125,3 +131,36 @@ def test_catalog_is_local_reversible_and_cannot_delete_active(tmp_path):
     for bad in ("  ", "x" * 121, "a\nb", 2):
         with pytest.raises(Problem):
             change(key, "rename", title=bad)
+
+
+def test_purge_only_removes_trashed_entries_from_local_lists(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    data = tmp_path / "data"
+    app = Workspace(root, data, None)
+    run = "874af9a4775b4f4589d805552bf53d9b"
+    record = app.read("/api/projects/run", {"id": [run]})
+    for key in ("project:" + run, "example:circle"):
+        purge = {"key": key, "action": "purge"}
+        with pytest.raises(Problem, match="已删除"):
+            app.write("/api/catalog", purge)
+        app.write("/api/catalog", {"key": key, "action": "rename", "title": "临时名称"})
+        app.write("/api/catalog", {"key": key, "action": "delete"})
+        if key.startswith("project:"):
+            app.projects.active = run
+            with pytest.raises(Problem, match="运行中"):
+                app.write("/api/catalog", purge)
+            app.projects.active = None
+        assert app.write("/api/catalog", purge) == {"ok": True}
+        for action in ("restore", "delete", "purge"):
+            with pytest.raises(Problem, match="彻底删除"):
+                app.write("/api/catalog", {"key": key, "action": action})
+    app.close()
+    app = Workspace(root, data, None)
+    try:
+        for path in ("/api/projects/state", "/api/custom/state"):
+            catalog = app.read(path, {})["catalog"]
+            for key in ("project:" + run, "example:circle"):
+                assert catalog[key] == {"removed": True, "purged": True}
+        assert app.read("/api/projects/run", {"id": [run]}) == record
+    finally:
+        app.close()

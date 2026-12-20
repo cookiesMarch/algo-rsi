@@ -42,16 +42,17 @@ export function management(key,title,active=false) {
 export function trash(items) {
   return items.length?`<details class="catalog-trash"><summary>已删除（${items.length}）</summary>
     ${items.map(({key,title})=>`<div><span>${h(title)}</span>
-      <button type="button" class="link" data-restore="${h(key)}">恢复</button></div>`).join('')}</details>`:''
+      <button type="button" class="link" data-restore="${h(key)}">恢复</button>
+      <button type="button" class="link" data-purge="${h(key)}" data-title="${h(title)}">彻底删除</button></div>`).join('')}</details>`:''
 }
 
 export function bindCatalog(container) {
   container.addEventListener('click',async event=>{
-    const button=event.target.closest('[data-manage],[data-restore]')
+    const button=event.target.closest('[data-manage],[data-restore],[data-purge]')
     if (!button) return
-    const {manage:key,title,restore}=button.dataset
+    const {manage:key,title,restore,purge}=button.dataset
     async function submit(body,control) {
-      const controls=control.closest('dialog')?.querySelectorAll('button')??[control]
+      const controls=control.closest('dialog,.catalog-trash > div')?.querySelectorAll('button')??[control]
       for (const el of controls) el.disabled=true
       try {
         const response=await fetch('/api/catalog',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -64,6 +65,11 @@ export function bindCatalog(container) {
       }
     }
     if (restore) return submit({key:restore,action:'restore'},button)
+    if (purge) {
+      if (window.confirm('从本机列表彻底删除「'+title+'」？删除后无法从列表恢复，原文件和实验数据会保留。'))
+        return submit({key:purge,action:'purge'},button)
+      return
+    }
     const dialog=document.createElement('dialog')
     const type=key.startsWith('example:')?'示例项目':'实验记录'
     dialog.className='catalog-dialog'
@@ -101,7 +107,7 @@ export function projectExamples(index) {
     const meta=index.catalog?.[key]
     const title=meta?.title??s.title
     if (meta?.removed) {
-      removed.push({key,title})
+      if (!meta.purged) removed.push({key,title})
       return ''
     }
     const replay=replayFor(index,s)

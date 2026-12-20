@@ -154,9 +154,11 @@ class Workspace:
                 data = json.load(file)
             if not isinstance(data, dict) or not all(
                 isinstance(v, dict)
-                and v.keys() <= {"title", "removed"}
+                and v.keys() <= {"title", "removed", "purged"}
                 and isinstance(v.get("title", ""), str)
                 and isinstance(v.get("removed", False), bool)
+                and isinstance(v.get("purged", False), bool)
+                and (not v.get("purged") or v.get("removed"))
                 for v in data.values()
             ):
                 raise ValueError
@@ -171,7 +173,12 @@ class Workspace:
     def manage_catalog(self, body):
         action = body.get("action")
         fields = {"key", "action"} | ({"title"} if action == "rename" else set())
-        if body.keys() != fields or action not in ("rename", "delete", "restore"):
+        if body.keys() != fields or action not in (
+            "rename",
+            "delete",
+            "restore",
+            "purge",
+        ):
             raise Problem(400, "请检查管理操作")
         key = body["key"]
         if not isinstance(key, str) or ":" not in key:
@@ -194,10 +201,12 @@ class Workspace:
                 "upload": self.uploads.active,
                 "legacy": self.active,
             }
-            if action == "delete" and ident == active.get(kind):
+            if action in ("delete", "purge") and ident == active.get(kind):
                 raise Problem(409, "实验运行中，结束后才能删除")
             data = self.catalog_entries(strict=True)
             item = data.setdefault(key, {})
+            if item.get("purged"):
+                raise Problem(409, "该项已从列表彻底删除")
             if action == "rename":
                 title = body["title"]
                 if (
@@ -209,6 +218,11 @@ class Workspace:
                 item["title"] = title.strip()
             elif action == "delete":
                 item["removed"] = True
+            elif action == "purge":
+                if not item.get("removed"):
+                    raise Problem(409, "只能彻底删除已删除列表中的项目")
+                # Keep a tombstone so discovery cannot re-add the item.
+                data[key] = {"removed": True, "purged": True}
             else:
                 item.pop("removed", None)
             if not item:

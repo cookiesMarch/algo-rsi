@@ -86,7 +86,7 @@ export function historyList(uploads, registered, statuses) {
     const meta=row.key && uploads.catalog?.[row.key]
     const title=meta?.title??row.title
     if (meta?.removed && !row.active) {
-      removed.push({key:row.key,title})
+      if (!meta.purged) removed.push({key:row.key,title})
       return ''
     }
     return `<div class="record-item${row.feature?' gallery-feature':''}">
