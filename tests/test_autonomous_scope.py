@@ -31,6 +31,7 @@ def test_autonomous_scope_at_provider_boundary(tmp_path, monkeypatch, task):
     record = {
         "strategy": {"seed": 42, "searchMode": "adaptive", "qualitySearch": True},
         "qualityContext": {"version": 5},
+        "researchPolicy": 1,
         "sourcePolicy": "project-budget-v1",
         "proposalContext": gh_e.proposal_context(files, baseline),
         "baseline": baseline,
@@ -42,6 +43,15 @@ def test_autonomous_scope_at_provider_boundary(tmp_path, monkeypatch, task):
                 "phase": "finished",
                 "evaluation": baseline,
                 "hypothesis": "HISTORY_ONLY",
+                "hasVersion": True,
+                "research": {
+                    "claim": {
+                        "observation": "DIRECTION_ONLY",
+                        "mechanism": "REASON_ONLY",
+                        "expected": "better",
+                    },
+                    "observation": {"valid": True, "score": 60, "verdict": "tie"},
+                },
                 "verdict": "tie",
                 "explorationType": "deepen",
                 "island": 1,
@@ -106,6 +116,8 @@ def test_autonomous_scope_at_provider_boundary(tmp_path, monkeypatch, task):
         text.split("Task and anonymized development evidence\n")[1].splitlines()[0]
     )
     if task == "independent":
+        assert body["researchContext"] == {"memories": []}
+        assert "DIRECTION_ONLY" not in text and "REASON_ONLY" not in text
         assert details["references"][0]["codeWithheld"] is True
         assert details["references"][0]["promptWithheld"] is True
         assert body["baselineCases"][0] == {"case": 1, "distance": 10, "vehicleCap": 1}
@@ -127,6 +139,11 @@ def test_autonomous_scope_at_provider_boundary(tmp_path, monkeypatch, task):
             )
         )
     else:
+        assert (
+            body["researchContext"]["memories"][0]["claim"]["observation"]
+            == "DIRECTION_ONLY"
+        )
+        assert body["researchContext"]["memories"][0]["observation"]["score"] == 60
         assert body["developmentEvidence"] == {"constraintSlack": 0.1}
         assert all(
             token in text for token in ("PARENT_ONLY", "REF_ONLY", "HISTORY_ONLY")

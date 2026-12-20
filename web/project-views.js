@@ -153,7 +153,7 @@ export function planPage(plan,busy=false) {
 
 export function versions(record) {
   return [{id:'P00',best:'P00',evaluation:record.baseline,hasVersion:true,verdict:'baseline'},
-    ...record.events.map(e=>e.phase==='started' && record.status!=='running' ?
+    ...record.events.slice().sort((a,b)=>(a.commitOrder??Infinity)-(b.commitOrder??Infinity)).map(e=>e.phase==='started' && record.status!=='running' ?
       {...e,phase:'incomplete',reason:'本次提案未取得完整回执。'} : e)]
 }
 
@@ -168,7 +168,7 @@ export function ledger(record,rows,_pick,available,verified,stopping) {
   const strategy=record.strategy
   const valid=rows.filter(r=>r.id!=='P00'&&r.evaluation?.valid).length
   const lastKnown=live&&!Number.isFinite(record.elapsed)?
-    record.events.findLast(event=>Number.isFinite(event.elapsed))?.elapsed:null
+    rows.findLast(event=>Number.isFinite(event.elapsed))?.elapsed:null
   const spent=lastKnown??record.elapsed
   const timeLabel=lastKnown==null?'搜索耗时':'已记录用时'
   const time=Number.isFinite(spent)?spent<60?+spent.toFixed(1)+' 秒':

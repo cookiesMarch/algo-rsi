@@ -12,6 +12,7 @@ from algo_rsi.experiment.records import encode
 
 from . import (
     design_tasks,
+    directions,
     gh_e,
     gh_e_child,
     gh_e_discovery,
@@ -19,6 +20,7 @@ from . import (
     mechanisms,
     quality,
 )
+from .research_prompt import directions_prompt
 from .scope import check
 
 _TASKS = {
@@ -261,6 +263,8 @@ def _render(material, parent, pool):
     else:
         system += "Treat the exploration task and island focus as preferences. Do not repeat earlier edits.\n"
     system += _INDEPENDENT_RESPONSE if autonomous and independent else _RESPONSE
+    if "researchContext" in experiment:
+        system += "\n" + directions_prompt()
     if "sourcePolicy" not in material:
         system += " Keep total module source within 64 KiB."
     if adaptive and not (autonomous and independent):
@@ -353,6 +357,15 @@ def sample(record, start, parent, references):
     material = _material(record, start, references, audit)
     if "sourcePolicy" in record:
         material["sourcePolicy"] = record["sourcePolicy"]
+    if record.get("researchPolicy") == 1:
+        material["experiment"]["researchContext"] = directions.context(
+            record,
+            start
+            | {
+                "explorationType": material["experiment"]["explorationType"],
+                "referenceIds": [ref["id"] for ref in material["references"]],
+            },
+        )
     prompt, evidence = _render(
         material, parent, {_sha(p.code): p.code for _, p in references}
     )
@@ -380,12 +393,112 @@ def sample(record, start, parent, references):
     return prompt, event, {"sampling": material, "promptSha256": event["promptSha256"]}
 
 
+def _project_prompt(material, parent, pool):
+    from . import worker
+
+    regions = json.loads(parent)
+    context = material["context"]
+    projected = quality.references_from_transport(
+        context["qualitySearch"], regions, pool
+    )
+    system, data = worker.prompt_parts(
+        material["definition"],
+        regions,
+        context | {"qualitySearch": projected},
+        **material["options"],
+    )
+    shown = data.pop("regions")
+    policy = data["qualitySearch"] = data["qualitySearch"].copy()
+    ancestry = policy.pop("ancestry", None)
+    references = policy.pop("references", None)
+
+    # Use the same native history and inspiration channels as the registered
+    # runner. Each rendered line is a JSON fragment so the project's final
+    # input remains a single structured line, including the actual projections.
+    sampler = PromptSampler(
+        PromptConfig(
+            system_message=system.rstrip("\n"),
+            include_artifacts=False,
+            use_template_stochasticity=False,
+        )
+    )
+    for name, template in _TEMPLATES.items():
+        sampler.template_manager.add_template(
+            name,
+            "{current_program}\n{evolution_history}"
+            if name == "full_rewrite_user"
+            else template,
+        )
+    sampled = sampler.build_prompt(
+        current_program=worker.prompt_json(shown),
+        parent_program=worker.prompt_json(shown),
+        diff_based_evolution=False,
+        program_metrics={"score": data["parentScore"]} if "parentScore" in data else {},
+        previous_programs=[
+            {"changes_description": worker.prompt_json({"ancestor": row})}
+            for row in reversed(ancestry or [])
+        ],
+        inspirations=[
+            {"id": row["id"], "code": worker.prompt_json({"reference": row})}
+            for row in references or []
+        ],
+        evolution_round=int(data["id"][1:]),
+    )
+    source, *fragments = (
+        json.loads(line) for line in sampled["user"].split("\n") if line
+    )
+    data["regions"] = source
+    if ancestry is not None:
+        policy["ancestry"] = [row["ancestor"] for row in fragments if "ancestor" in row]
+    if references is not None:
+        policy["references"] = [
+            row["reference"] for row in fragments if "reference" in row
+        ]
+    check(
+        source == shown
+        and policy.get("ancestry") == ancestry
+        and policy.get("references") == references,
+        "OpenEvolve 提示与授权投影不一致",
+    )
+    prompt = sampled["system"] + "\n" + worker.prompt_json(data)
+    check_model_text([prompt])
+    return prompt, projected
+
+
+def project_sample(config, regions, references, context, **options):
+    """Freeze metadata, render from local sources and grant only their hashes."""
+    from . import worker
+
+    keys = ("description", "goal", "direction", "entry", "environment", "solverSeconds")
+    material = {
+        "definition": {key: config[key] for key in keys if key in config},
+        "context": context,
+        "options": options,
+    }
+    prompt, projected = _project_prompt(
+        material,
+        worker.pack(regions),
+        {_sha(program.code): program.code for _, program in references},
+    )
+    return (
+        prompt,
+        projected,
+        {"projectSampling": material, "promptSha256": _sha(prompt)},
+    )
+
+
 def authorized(grant, parent, messages):
     check(len(messages) == 1 and messages[0]["role"] == "user")
-    transported, *pool = messages[0]["content"].split("\n")
+    transported, *sources = messages[0]["content"].split("\n")
     check(transported == parent, "stale_parent")
-    material = grant["sampling"]
-    check(material["experiment"]["id"] == grant["id"])
-    prompt, _ = _render(material, parent, {_sha(line): line for line in pool if line})
+    pool = {_sha(line): line for line in sources if line}
+    if "projectSampling" in grant:
+        material = grant["projectSampling"]
+        check(material["context"]["id"] == grant["id"])
+        prompt, _ = _project_prompt(material, transported, pool)
+    else:
+        material = grant["sampling"]
+        check(material["experiment"]["id"] == grant["id"])
+        prompt, _ = _render(material, transported, pool)
     check(_sha(prompt) == grant["promptSha256"], "提案上下文与授权摘要不一致")
     return prompt

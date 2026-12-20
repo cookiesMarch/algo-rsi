@@ -119,7 +119,7 @@ export function configure({presets,bounds,maxCalls}) {
       `<button type="button" data-preset="${key}">${label}</button>`).join('')}</div>
     ${el.dataset?.qualitySearch!=null?`<div class="quality-settings">
       <label>搜索方式 <select id="searchMode" aria-describedby="search-mode-help">
-        ${Object.entries(searchModes).map(([key,[label]])=>`<option value="${key}">${label}</option>`).join('')}
+        ${Object.entries(searchModes).map(([key,[label]])=>`<option value="${key}"${key==='adaptive'?' selected':''}>${label}</option>`).join('')}
       </select></label>
       <small id="search-mode-help"></small>
       <div class="migration-advice">
@@ -178,7 +178,7 @@ export function configure({presets,bounds,maxCalls}) {
     const details=[
       '失败也计次。',
       usablePatience(s,max)?`连续 ${s.patience} 轮未改善即早停。`:'',
-      reservation(s.seconds,solve)||(s.seconds>0?(project?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
+      reservation(s.seconds,solve)||(s.seconds>0?(project||['native','adaptive'].includes(field('searchMode')?.value)?'限制在搜索时限内。':'到时完成当前轮后停止。'):''),
       s.target!=null?`达标分 ${s.target}。`:'',
     ]
     hint.textContent=valid ? rounds+details.join('') :
@@ -229,7 +229,7 @@ export function configure({presets,bounds,maxCalls}) {
     if (follow) follow.checked=settings?.strategy?.followNewBest===true
     const mode=field('searchMode')
     if (mode) mode.value=settings?.strategy?.qualitySearch===true
-      ?settings.strategy.searchMode??'quality':'classic'
+      ?settings.strategy.searchMode??'quality':settings?.strategy?'classic':'adaptive'
     if (!project && !settings) {
       if (mode) update()
       return

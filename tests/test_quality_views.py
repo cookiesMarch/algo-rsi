@@ -64,7 +64,7 @@ def test_project_search_modes_and_budget_changes_are_explicit():
         assert.equal(field('apply-budget-advice').hidden,false)
         assert.equal(strategyInput().islands,5)
         events['strategy:project']({detail:{}})
-        assert.equal(field('searchMode').value,'classic')
+        assert.equal(field('searchMode').value,'adaptive')
         assert.equal(strategyInput().iterations,2)
     """)
 

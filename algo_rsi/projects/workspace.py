@@ -17,7 +17,7 @@ from algo_rsi import definition, feasibility, holdout_reuse, insights, preflight
 from algo_rsi.agent import routing
 from algo_rsi.agent.provider import codex
 from algo_rsi.custom.strategy import BOUNDS, PRESETS
-from algo_rsi.experiment.records import now
+from algo_rsi.experiment.records import lock, now
 from algo_rsi.limits import MAX_SEARCH_CALLS
 
 from . import (
@@ -324,7 +324,10 @@ class Projects:
                 if path == "stop" and body.keys() == {"id"}:
                     if not self.accepting or self.active != body["id"]:
                         raise self.problem(409, "提案阶段已结束")
-                    self.stopped = self.stopped or now()
+                    folder = self.root / self.active
+                    with lock(folder / "snapshot.json"):
+                        (folder / "stop.request").touch()
+                        self.stopped = self.stopped or now()
                     return {"ok": True}
                 if path == "start":
                     return self.start(body)
@@ -522,7 +525,15 @@ class Projects:
                 "selftestGate": gate,
                 **({"study": plan["study"]} if "study" in plan else {}),
                 **{
-                    k: plan[k] for k in ("promptPreview", "qualityContext") if k in plan
+                    k: plan[k]
+                    for k in (
+                        "promptPreview",
+                        "qualityContext",
+                        "researchPolicy",
+                        "controllerPolicy",
+                        "candidateWorkers",
+                    )
+                    if k in plan
                 },
                 "developmentChecks": recheck.development(
                     files, config, plan["baseline"], []

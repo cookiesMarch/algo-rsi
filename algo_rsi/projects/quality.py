@@ -182,6 +182,7 @@ def sample(
     *,
     screening: DevelopmentScreening | None = None,
     audit: JournalFields | None = None,
+    defer_reference_code: bool = False,
 ) -> tuple[JournalFields, list[JournalFields]]:
     active = policy(record.get("strategy", {}), record)
     adaptive = active is not POLICY
@@ -209,32 +210,25 @@ def sample(
         check(event is not None or label == "P00")
         measured = event["evaluation"] if event else record["baseline"]
         check(measured and measured["valid"])
-        delta = measured["score"] - parent_result["score"] if adaptive else None
-        refs.append(
-            {
-                "id": label,
-                "role": role,
-                "island": event["island"] if event else 1,
-                "score": measured["score"],
-                "sourceSha256": sha256(program.code.encode()).hexdigest(),
+        reference = {
+            "id": label,
+            "role": role,
+            "island": event["island"] if event else 1,
+            "score": measured["score"],
+            "sourceSha256": sha256(program.code.encode()).hexdigest(),
+        }
+        if adaptive:
+            delta = measured["score"] - parent_result["score"]
+            reference["feedback"] = {
+                "parentScore": parent_result["score"],
+                "referenceMinusParent": delta if isfinite(delta) else None,
+                "verdict": event["verdict"] if event else "baseline",
             }
-            | (
-                (
-                    {"codeWithheld": True}
-                    if independent
-                    else mechanisms.compare(regions, json.loads(program.code))
-                )
-                | {
-                    "feedback": {
-                        "parentScore": parent_result["score"],
-                        "referenceMinusParent": delta if isfinite(delta) else None,
-                        "verdict": event["verdict"] if event else "baseline",
-                    }
-                }
-                if adaptive
-                else _diff(regions, json.loads(program.code))
-            )
-        )
+        if adaptive and independent:
+            reference["codeWithheld"] = True
+        elif not defer_reference_code:
+            reference.update(_reference_code(regions, program.code, adaptive))
+        refs.append(reference)
     context = {
         "version": active["version"],
         "references": refs,
@@ -263,6 +257,27 @@ def sample(
             "Only complete valid evaluations have comparable scores."
         )
     return context, [_outcome(event, screening) for event in events[-HISTORY_LIMIT:]]
+
+
+def _reference_code(regions, source, adaptive):
+    after = json.loads(source)
+    return mechanisms.compare(regions, after) if adaptive else _diff(regions, after)
+
+
+def references_from_transport(context, regions, pool):
+    """Build the approved excerpts from the code a worker actually received."""
+    refs = []
+    for reference in context["references"]:
+        if reference.get("codeWithheld"):
+            refs.append(reference)
+            continue
+        key = reference["sourceSha256"]
+        check(key in pool, "stale_inspirations")
+        projection = _reference_code(
+            regions, pool[key], context["version"] != POLICY["version"]
+        )
+        refs.append(reference | projection)
+    return context | {"references": refs}
 
 
 def evidence(context: JournalFields, prompt: str) -> JournalFields:

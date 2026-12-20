@@ -298,19 +298,22 @@ def test_ordinary_controller_receives_the_same_granted_references(
 ):
     from test_project_search import TASK, configured
 
+    from algo_rsi.projects.continuous_control import NativeJournal
+
+    # Capture what the stock controller actually submits. The adaptive fixture
+    # also simulates a duplicate in other tests. Use seven distinct valid edits
+    # here so both modes reach the exact same valid-iteration boundary.
+    cli = tmp_path / "fake"
+    cli.write_text(cli.read_text().replace("if i==3:", "if i==-1:"))
     submitted = {}
-    original = Search.sample_from_island
+    original = NativeJournal.submit
 
-    def capture(self, island_id, num_inspirations=None):
-        parent, references = original(self, island_id, num_inspirations)
-        assert references == [item for _, item in self.references]
-        submitted[f"P{self.attempt:02d}"] = (
-            parent.id.split(":")[0],
-            [item.id.split(":")[0] for item in references],
-        )
-        return parent, references
+    def capture(journal, function, *args):
+        i, snapshot, parent, references = args
+        submitted[f"P{i:02d}"] = (parent, snapshot["sampling_island"] + 1, references)
+        return original(journal, function, *args)
 
-    monkeypatch.setattr(Search, "sample_from_island", capture)
+    monkeypatch.setattr(NativeJournal, "submit", capture)
     files = TASK | {
         "score.py": TASK["score.py"].replace(
             '"cost":score',
@@ -352,18 +355,28 @@ def test_ordinary_controller_receives_the_same_granted_references(
     assert len(submitted) == len(record["events"]) == 8
     assert record["events"][0]["verdict"] == "invalid_response"
     assert any(event["referenceIds"] for event in record["events"])
-    if mode == "adaptive":
-        assert record["events"][-1]["selectionEvidence"]["auxiliaryMetricCount"] == 1
-        assert any(
-            event["selectionEvidence"]["referenceComparableMetrics"]
-            for event in record["events"]
-        )
+    assert (
+        sum(bool((e.get("evaluation") or {}).get("valid")) for e in record["events"])
+        == 7
+    )
     for event in record["events"]:
         label = event["id"]
         prompt = (tmp_path / f"{label}.stdin").read_text()
         wire = json.loads(prompt.splitlines()[-1])
-        refs = [ref["id"] for ref in wire["qualitySearch"]["references"]]
-        assert submitted[label] == (event["parent"], event["referenceIds"])
+        evidence = event["selectionEvidence"]
+        assert submitted[label] == (
+            evidence["parentCopy"],
+            event["island"],
+            evidence["sampledIds"],
+        )
+        assert event["parent"] == evidence["parentCopy"].split(":")[0]
+        policy = wire["qualitySearch"]
+        if policy.get("explorationType") == "independent":
+            assert "references" not in policy and "parent" not in wire
+            refs = []
+        else:
+            refs = [ref["id"] for ref in policy["references"]]
+            assert refs == [item.split(":")[0] for item in evidence["sampledIds"]]
         assert event["referenceIds"] == refs
         assert "P01" not in refs and event["parent"] != "P01"
         assert not any(

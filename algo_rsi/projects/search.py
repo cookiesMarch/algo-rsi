@@ -1,6 +1,7 @@
 """Live and offline project searches share scoring, parentage and stop decisions."""
 
 import asyncio
+import os
 import re
 import tempfile
 from contextlib import contextmanager, nullcontext
@@ -28,6 +29,8 @@ from algo_rsi.experiment.records import digest, now, save
 
 from . import (
     batch,
+    continuous_control,
+    directions,
     discovery,
     environment,
     gh_b,
@@ -136,15 +139,45 @@ def prepare(
     # Historical prompt hashes include the former source-size instruction.
     if frozen is None or "sourcePolicy" in frozen:
         fields["sourcePolicy"] = "project-budget-v1"
+    if strategy.get("searchMode") in ("native", "adaptive") and (
+        frozen is None or "controllerPolicy" in frozen
+    ):
+        fields["controllerPolicy"] = (
+            frozen["controllerPolicy"] if frozen is not None else "continuous-2"
+        )
+        check(fields["controllerPolicy"] in ("continuous-1", "continuous-2"))
+    if fields.get("controllerPolicy") == "continuous-2":
+        # Two model turns may overlap. Timed evaluations share one solve slot.
+        parallel = not study and min(limit, strategy["iterations"]) > 1
+        requested = (
+            frozen.get("candidateWorkers", 1)
+            if frozen is not None
+            else 2
+            if os.environ.get("ALGO_RSI_CANDIDATE_WORKERS") == "2"
+            else 1
+        )
+        fields["candidateWorkers"] = requested if parallel else 1
+        check(type(requested) is int and requested in (1, 2))
+    if frozen is not None:
+        check(frozen.get("controllerPolicy") == fields.get("controllerPolicy"))
     if strategy.get("qualitySearch"):
         fields["qualityContext"] = quality.policy(strategy, frozen).copy()
     if fields.get("qualityContext") == quality.AUTONOMOUS_POLICY:
+        if frozen is None or "researchPolicy" in frozen:
+            fields["researchPolicy"] = 1
         profile = environment.sampling_profile(files, config)
         if profile and profile.unordered_rows == "circles":
             fields["feedbackProfile"] = "circle-v1"
     if frozen is not None:
         check(
-            frozen.get("feedbackProfile") == fields.get("feedbackProfile")
+            (
+                "researchPolicy" not in frozen
+                or (
+                    type(frozen["researchPolicy"]) is int
+                    and frozen["researchPolicy"] == fields.get("researchPolicy")
+                )
+            )
+            and frozen.get("feedbackProfile") == fields.get("feedbackProfile")
             and digest(frozen.get("qualityContext"))
             == digest(fields.get("qualityContext"))
         )
@@ -202,7 +235,9 @@ def prepare(
     return fields | {"token": digest(fields), "preview": preview}
 
 
-def quality_prompt(record, start, regions, references, config, score, native):
+def quality_prompt(
+    record, start, regions, references, config, score, native, *, grant=None
+):
     screening = None
     if "study" in record:
         # prepare() sets this only for a recognized evaluator and frozen runner.
@@ -211,22 +246,53 @@ def quality_prompt(record, start, regions, references, config, score, native):
             screening = gh_distance.development_screening
     audit = {}
     context, feedback = quality.sample(
-        record, start, regions, references, screening=screening, audit=audit
-    )
-    prompt = worker.prompt(
-        config,
+        record,
+        start,
         regions,
-        {
-            "parent": start["parent"],
-            "id": start["id"],
-            "parentScore": score,
-            "feedback": feedback,
-            "qualitySearch": context,
-        },
-        read_only=record.get("proposalContext"),
-        legacy_size="sourcePolicy" not in record,
-        native=native,
+        references,
+        screening=screening,
+        audit=audit,
+        defer_reference_code=record.get("controllerPolicy") == "continuous-2",
     )
+    research = (
+        directions.context(
+            record,
+            start
+            | {
+                "explorationType": context["explorationType"],
+                "referenceIds": [
+                    ref["id"]
+                    for ref in context["references"]
+                    if not ref.get("codeWithheld")
+                ],
+            },
+        )
+        if record.get("researchPolicy") == 1
+        else None
+    )
+    payload = {
+        "parent": start["parent"],
+        "id": start["id"],
+        "parentScore": score,
+        "feedback": feedback,
+        "qualitySearch": context,
+    }
+    options = {
+        "read_only": record.get("proposalContext"),
+        "legacy_size": "sourcePolicy" not in record,
+        "native": native,
+        "research": research,
+    }
+    if record.get("controllerPolicy") == "continuous-2":
+        prompt, context, material = discovery.project_sample(
+            config, regions, references, payload, **options
+        )
+        if grant is not None:
+            grant.update(material)
+            if research is not None:
+                grant["research"] = research
+    else:
+        prompt = worker.prompt(config, regions, payload, **options)
     return prompt, quality.evidence(context, prompt) | audit
 
 
@@ -286,7 +352,7 @@ def controller(files, cfg, db, provider, *, native=False):
         )
         cascade = not native and batch.registered(files, cfg)
         options = {}
-        if db.behavioral:
+        if db.behavioral or getattr(db, "continuous", False):
             options["transport"] = discovery.transport(folder)
         elif db.mode is not None:
             (folder / "full_rewrite_user.txt").write_text("{current_program}")
@@ -307,6 +373,10 @@ def controller(files, cfg, db, provider, *, native=False):
             cascade=cascade,
             **options,
         )
+        if getattr(db, "asynchronous", False) and environment.long_task(cfg):
+            # OpenEvolve times the entire callback, including waiting for a
+            # sibling's solve slot. The sandbox still enforces each solve.
+            engine.config.evaluator.timeout = environment.TURN_SECONDS * db.workers
         engine.start()
         try:
             yield engine, folder, reserved
@@ -343,12 +413,28 @@ class Trial:
         self.saved_output = None
         self.unavailable_outputs = []
         self.full = gh_study.full(self.native_study)
-        self.search = Search(
+        self.continuous = "controllerPolicy" in record
+        self.asynchronous = record.get("controllerPolicy") == "continuous-2"
+        if self.continuous:
+            from algo_rsi.custom.continuous import ContinuousSearch
+
+            database = ContinuousSearch
+        else:
+            database = Search
+        self.search = database(
             record["strategy"],
             worker.pack(scope.preview(files, self.cfg)),
             self.score,
             self.direction,
             request_limit=record["limit"],
+            **(
+                {
+                    "workers": record.get("candidateWorkers", 1),
+                    "asynchronous": self.asynchronous,
+                }
+                if self.continuous
+                else {}
+            ),
             features=gh_e_discovery.behavior(record["baseline"]) if self.full else None,
         )
         if self.search.adaptive:
@@ -434,6 +520,7 @@ class Trial:
             1 if self.direction == "max" else -1
         )
         if self.record["strategy"].get("qualitySearch"):
+            self.grant = {}
             prompt, details = quality_prompt(
                 self.record,
                 start,
@@ -442,10 +529,12 @@ class Trial:
                 self.prompt_config,
                 score,
                 self.native,
+                grant=self.grant,
             )
             if i == 1:
                 check(prompt == self.record["promptPreview"])
-            self.grant = {"prompt": prompt, "promptSha256": details["promptSha256"]}
+            if not self.continuous:
+                self.grant = {"prompt": prompt, "promptSha256": details["promptSha256"]}
             return previous, files, start | details, prompt
         prompt = worker.prompt(
             self.prompt_config,
@@ -461,6 +550,90 @@ class Trial:
             native=self.native,
         )
         return previous, files, start, prompt
+
+    def publish_grant(
+        self, i, slots, path, start, previous, prompt, reserved, deadline, lane
+    ):
+        record = self.record
+        folder = path.parent
+        path.mkdir()
+        if slots:
+            slots.authorize(i, self.search)
+        save(
+            (path if slots else folder) / "grant.json",
+            {
+                **(
+                    {"requestedModel": start["requestedModel"]}
+                    if "requestedModel" in start
+                    else {}
+                ),
+                "id": start["id"],
+                **(
+                    self.grant
+                    if self.full or record["strategy"].get("qualitySearch")
+                    else {"prompt": prompt}
+                ),
+                "config": self.cfg,
+                **({"dependencySite": str(self.site)} if self.site else {}),
+                **(
+                    {"baselineMetrics": self.guard_baseline}
+                    if self.guard_baseline
+                    else {}
+                ),
+                **(
+                    {"developmentBaseline": record["baseline"]}
+                    if ("study" in record and not self.native)
+                    or gh_study.alns(self.native_study)
+                    else {}
+                ),
+                **(
+                    {
+                        "nativeDeadline": deadline,
+                        "nativeKind": self.native_study.SPEC["kind"],
+                        **(
+                            {"nativeFull": True}
+                            if gh_study.full(self.native_study)
+                            else {}
+                        ),
+                    }
+                    if self.native
+                    else {"searchDeadline": deadline}
+                    if deadline is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "evaluationSlot": str(lane.evaluation),
+                        "evaluationSlotDeadline": monotonic() + 130,
+                    }
+                    if lane is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "journal": str(self.folder.resolve()),
+                        "evaluationLease": str(path / "grant.json"),
+                    }
+                    if slots
+                    else {}
+                ),
+                **(
+                    {"solveSlot": str(folder / "solve.lock")}
+                    if slots
+                    and self.search.workers > 1
+                    and (
+                        self.native
+                        or self.cfg.get("environment")
+                        or self.cfg.get("solverSeconds")
+                        or timed.matches(self.files, self.cfg)
+                    )
+                    else {}
+                ),
+                "parentSources": previous["sources"],
+                "seen": self.seen,
+                "reserved": reserved,
+            },
+        )
 
     def check_receipt(self, start, prompt, receipt):
         check(
@@ -502,13 +675,13 @@ class Trial:
     def preserve_interruption(
         self, engine, path, start, previous, prompt, clock, *, pipelined=False
     ):
-        """Persist a paid but unfinished E attempt before disposing of its worker."""
+        """Persist a paid but unfinished attempt before disposing of its worker."""
         try:
             yield
         except (Exception, asyncio.CancelledError) as error:
             record = self.record
             if (
-                not (self.full or pipelined)
+                not (self.full or self.continuous or pipelined)
                 or record["events"][-1]["phase"] != "started"
             ):
                 raise
@@ -521,7 +694,7 @@ class Trial:
                     self.record_interruption(
                         path, start, previous, prompt, clock, error
                     )
-                elif pipelined:
+                elif self.continuous or pipelined:
                     record["events"].pop()
                     history.store(self.folder, record)
             raise
@@ -562,7 +735,7 @@ class Trial:
         )
         self.elapsed = monotonic() - clock
         record = self.record
-        record["events"][-1] = start | {
+        record["events"][int(start["id"][1:]) - 1] = start | {
             "phase": "finished",
             "verdict": "interrupted",
             "reason": reason,
@@ -585,21 +758,35 @@ class Trial:
         sources = {}
         hypothesis = ""
         code = result = None
-        if verdict == "ok":
+        proposal = {}
+        if verdict == "ok" or (
+            verdict == "duplicate" and "researchPolicy" in self.record
+        ):
             proposal = worker.decode(
                 receipt["response_text"],
                 files,
                 self.cfg,
-                self.seen,
+                self.seen[: start.get("seenCount")],
                 native=self.native,
                 alns=gh_study.alns(self.native_study),
                 full=gh_study.full(self.native_study),
+                research=directions.context(self.record, start)
+                if self.record.get("researchPolicy") == 1
+                else None,
                 replacements_only=start.get("promptVersion") == 6
                 and start.get("explorationType") == "independent",
             )
             check(receipt["response"] == proposal)
+            check(bool(proposal.get("duplicate")) == (verdict == "duplicate"))
             hypothesis = proposal["hypothesis"]
+        if verdict == "ok":
             child = scope.apply(files, self.cfg, proposal["changes"])
+            if (
+                "dispatchedAfter" in start
+                and worker.signature(child, self.cfg) in self.seen
+            ):
+                verdict = "duplicate"
+        if verdict == "ok":
             sources = history.changed(child, self.cfg)
             self.seen.append(worker.signature(child, self.cfg))
             code = worker.pack(scope.preview(child, self.cfg))
@@ -653,7 +840,7 @@ class Trial:
                     self.stale += 1
             else:
                 verdict = "invalid_candidate"
-        else:
+        elif not proposal:
             check(
                 verdict
                 in BLOCKING_ERRORS | {"invalid_response", "duplicate", "timeout"}
@@ -681,6 +868,10 @@ class Trial:
             )
             start["constraintFeedback"] = constraint_feedback.summarize(
                 self.record, result
+            )
+        if "research" in proposal:
+            start["research"] = directions.bind(
+                start, proposal["research"], result, verdict
             )
         if self.replay:
             self.search.apply(int(label[1:]), code, result, features=features)
@@ -736,9 +927,13 @@ class Trial:
             if "environment" in self.cfg
             else nullcontext()
         )
-        with activation as site:
-            self.site = site
-            await self._run(admit, finish, _lane)
+        try:
+            with activation as site:
+                self.site = site
+                await self._run(admit, finish, _lane)
+        finally:
+            if self.continuous:
+                self.search.close()
 
     async def _run(self, admit, finish, lane):
         record = self.record
@@ -759,177 +954,144 @@ class Trial:
                 folder,
                 reserved,
             ):
-                for i in range(1, record["limit"] + 1):
-                    if lane is not None:
-                        await lane.reserve()
-                    previous, files, start, prompt = self.request(i)
-                    self.elapsed = monotonic() - clock
-                    ending = self.reason(i - 1, self.elapsed)
-                    deadline = (
-                        clock + record["strategy"]["seconds"] if self.native else None
+                if self.asynchronous:
+                    ending = await continuous_control.run(
+                        self, engine, folder, reserved, clock, admit, lane
                     )
-                    if not ending and deadline is not None:
-                        remaining = deadline - monotonic()
-                        if remaining <= worker.NATIVE_RESERVE + 1:
-                            await asyncio.sleep(max(0, remaining))
-                            self.elapsed = monotonic() - clock
-                            ending = "time"
-                    if ending or not admit(start):
-                        ending = ending or "manual"
-                        break
-                    record["events"].append(start)
-                    history.store(self.folder, record)
-                    path = folder / start["id"]
-                    path.mkdir()
-                    save(
-                        folder / "grant.json",
-                        {
-                            **(
-                                {"requestedModel": start["requestedModel"]}
-                                if "requestedModel" in start
-                                else {}
-                            ),
-                            "id": start["id"],
-                            **(
-                                self.grant
-                                if self.full or record["strategy"].get("qualitySearch")
-                                else {"prompt": prompt}
-                            ),
-                            "config": self.cfg,
-                            **({"dependencySite": str(self.site)} if self.site else {}),
-                            **(
-                                {"baselineMetrics": self.guard_baseline}
-                                if self.guard_baseline
-                                else {}
-                            ),
-                            **(
-                                {"developmentBaseline": record["baseline"]}
-                                if ("study" in record and not self.native)
-                                or gh_study.alns(self.native_study)
-                                else {}
-                            ),
-                            **(
-                                {
-                                    "nativeDeadline": deadline,
-                                    "nativeKind": self.native_study.SPEC["kind"],
-                                    **(
-                                        {"nativeFull": True}
-                                        if gh_study.full(self.native_study)
-                                        else {}
-                                    ),
-                                }
-                                if deadline is not None
-                                else {}
-                            ),
-                            **(
-                                {
-                                    "evaluationSlot": str(lane.evaluation),
-                                    "evaluationSlotDeadline": monotonic() + 130,
-                                }
-                                if lane is not None
-                                else {}
-                            ),
-                            "parentSources": previous["sources"],
-                            "seen": self.seen,
-                            "reserved": reserved,
-                        },
-                    )
-                    with self.preserve_interruption(
-                        engine,
-                        path,
-                        start,
-                        previous,
-                        prompt,
-                        clock,
-                        pipelined=lane is not None,
-                    ):
-                        watcher = (
-                            asyncio.create_task(
-                                lane.release_on_receipt(path / "receipt.json")
-                            )
-                            if lane is not None
+                else:
+                    for i in range(1, record["limit"] + 1):
+                        if lane is not None:
+                            await lane.reserve()
+                        previous, files, start, prompt = self.request(i)
+                        self.elapsed = monotonic() - clock
+                        ending = self.reason(i - 1, self.elapsed)
+                        deadline = (
+                            clock + record["strategy"]["seconds"]
+                            if self.native
                             else None
                         )
-                        try:
-                            await asyncio.wait_for(
-                                engine.run_evolution(
-                                    start_iteration=i, max_iterations=1
-                                ),
-                                timeout=max(0, deadline - monotonic())
-                                if deadline is not None
-                                else environment.TURN_SECONDS
-                                if environment.long_task(self.cfg)
-                                else 150,
-                            )
-                        except TimeoutError:
-                            if deadline is None or monotonic() < deadline:
-                                raise
-                        finally:
-                            if watcher is not None:
-                                watcher.cancel()
-                                await asyncio.gather(watcher, return_exceptions=True)
-                        if lane is not None and (path / "receipt.json").is_file():
-                            lane.consume_receipt(path / "receipt.json")
-                        if (path / "nativeUnavailable.json").is_file():
-                            raise gh_native.RunnerUnavailable(
-                                "GH1000 专用隔离运行环境已中断"
-                            )
-                        if (
-                            deadline is not None
-                            and (path / "nativeCutoff.json").is_file()
+                        if not ending and deadline is not None:
+                            remaining = deadline - monotonic()
+                            if remaining <= worker.NATIVE_RESERVE + 1:
+                                await asyncio.sleep(max(0, remaining))
+                                self.elapsed = monotonic() - clock
+                                ending = "time"
+                        if ending or not admit(start):
+                            ending = ending or "manual"
+                            break
+                        record["events"].append(start)
+                        history.store(self.folder, record)
+                        path = folder / start["id"]
+                        self.publish_grant(
+                            i,
+                            None,
+                            path,
+                            start,
+                            previous,
+                            prompt,
+                            reserved,
+                            deadline,
+                            lane,
+                        )
+                        with self.preserve_interruption(
+                            engine,
+                            path,
+                            start,
+                            previous,
+                            prompt,
+                            clock,
+                            pipelined=lane is not None,
                         ):
-                            await asyncio.sleep(max(0, deadline - monotonic()))
-                        if deadline is not None and monotonic() >= deadline:
+                            watcher = (
+                                asyncio.create_task(
+                                    lane.release_on_receipt(path / "receipt.json")
+                                )
+                                if lane is not None
+                                else None
+                            )
+                            try:
+                                await asyncio.wait_for(
+                                    engine.run_evolution(
+                                        start_iteration=i, max_iterations=1
+                                    ),
+                                    timeout=max(0, deadline - monotonic())
+                                    if deadline is not None
+                                    else environment.TURN_SECONDS
+                                    if environment.long_task(self.cfg)
+                                    else 150,
+                                )
+                            except TimeoutError:
+                                if deadline is None or monotonic() < deadline:
+                                    raise
+                            finally:
+                                if watcher is not None:
+                                    watcher.cancel()
+                                    await asyncio.gather(
+                                        watcher, return_exceptions=True
+                                    )
+                            if lane is not None and (path / "receipt.json").is_file():
+                                lane.consume_receipt(path / "receipt.json")
+                            if (path / "nativeUnavailable.json").is_file():
+                                raise gh_native.RunnerUnavailable(
+                                    "GH1000 专用隔离运行环境已中断"
+                                )
                             if (
-                                gh_study.alns(self.native_study)
-                                or gh_study.distance(self.native_study)
-                            ) and not (path / "started.json").is_file():
-                                # No provider request was admitted by the per-turn clock.
-                                record["events"].pop()
+                                deadline is not None
+                                and (path / "nativeCutoff.json").is_file()
+                            ):
+                                await asyncio.sleep(max(0, deadline - monotonic()))
+                            if deadline is not None and monotonic() >= deadline:
+                                if (
+                                    gh_study.alns(self.native_study)
+                                    or gh_study.distance(self.native_study)
+                                ) and not (path / "started.json").is_file():
+                                    # No provider request was admitted by the per-turn clock.
+                                    record["events"].pop()
+                                    self.elapsed = max(
+                                        record["strategy"]["seconds"],
+                                        monotonic() - clock,
+                                    )
+                                    history.store(self.folder, record)
+                                    ending = "time"
+                                    break
+                                # OpenEvolve may have added a candidate just before its turn
+                                # returned. Keep the last fully journaled selection.
+                                engine.stop()
+                                receipt = (
+                                    history.raw(path, "receipt.json")
+                                    if (path / "receipt.json").is_file()
+                                    else None
+                                )
+                                event = self.deadline_event(
+                                    start, previous, prompt, receipt, record["elites"]
+                                )
                                 self.elapsed = max(
                                     record["strategy"]["seconds"], monotonic() - clock
                                 )
+                                record["events"][-1] = event | {"elapsed": self.elapsed}
                                 history.store(self.folder, record)
                                 ending = "time"
                                 break
-                            # OpenEvolve may have added a candidate just before its turn
-                            # returned. Keep the last fully journaled selection.
-                            engine.stop()
-                            receipt = (
-                                history.raw(path, "receipt.json")
-                                if (path / "receipt.json").is_file()
+                            receipt = history.raw(path, "receipt.json")
+                            measured = (
+                                history.raw(path, "evaluation.json")
+                                if receipt["status"] == "ok"
                                 else None
                             )
-                            event = self.deadline_event(
-                                start, previous, prompt, receipt, record["elites"]
+                            event = self.process(
+                                start, previous, files, prompt, receipt, measured
                             )
-                            self.elapsed = max(
-                                record["strategy"]["seconds"], monotonic() - clock
-                            )
+                            self.elapsed = monotonic() - clock
                             record["events"][-1] = event | {"elapsed": self.elapsed}
+                            record.update(best=self.best, elites=event["elites"])
                             history.store(self.folder, record)
-                            ending = "time"
-                            break
-                        receipt = history.raw(path, "receipt.json")
-                        measured = (
-                            history.raw(path, "evaluation.json")
-                            if receipt["status"] == "ok"
-                            else None
-                        )
-                        event = self.process(
-                            start, previous, files, prompt, receipt, measured
-                        )
-                        self.elapsed = monotonic() - clock
-                        record["events"][-1] = event | {"elapsed": self.elapsed}
-                        record.update(best=self.best, elites=event["elites"])
-                        history.store(self.folder, record)
-                        ending = self.reason(i, self.elapsed)
-                        if ending:
-                            break
+                            ending = self.reason(i, self.elapsed)
+                            if ending:
+                                break
         requested = finish()
         if requested:
             record["stopRequestedAt"] = requested
-            if not (self.native and ending == "time" and self.deadline_reached()):
+            if not (ending == "time" and self.deadline_reached()):
                 ending = self.block or "manual"
         record.update(stopReason=ending, elapsed=self.elapsed, decisionAt=now())
         if lane is not None:
@@ -939,7 +1101,14 @@ class Trial:
 
     def deadline_reached(self):
         events = self.record["events"]
-        return bool(events and events[-1]["verdict"] == "deadline")
+        return bool(
+            events
+            and (
+                any(e.get("verdict") == "deadline" for e in events)
+                if self.asynchronous
+                else events[-1]["verdict"] == "deadline"
+            )
+        )
 
     def decide(self, ending):
         record = self.record
@@ -1005,7 +1174,10 @@ class Trial:
             "selected": selected,
             "best": self.best,
             "elites": (
-                record["events"][-1]["elites"]
+                max(
+                    record["events"],
+                    key=lambda row: row.get("commitOrder", int(row["id"][1:])),
+                )["elites"]
                 if self.deadline_reached()
                 else self.search.selection()[1]
             ),
@@ -1018,6 +1190,13 @@ class Trial:
             history.store(self.folder, record)
 
     def verify(self):
+        try:
+            self._verify()
+        finally:
+            if self.continuous:
+                self.search.close()
+
+    def _verify(self):
         record = self.record
         check(record["mode"] in ("offline", "codex"))
         check(record["createdAt"] <= record["decisionAt"] <= record["completedAt"])
@@ -1032,33 +1211,47 @@ class Trial:
         requested = record.get("stopRequestedAt")
         if requested:
             check(record["createdAt"] <= requested <= record["decisionAt"])
-        for i, event in enumerate(record["events"], 1):
-            check(
-                not self.reason(i - 1, self.elapsed)
-                and record["createdAt"]
-                <= event["at"]
-                <= (requested or record["decisionAt"])
-            )
-            previous, files, start, prompt = self.request(i)
-            start["at"] = event["at"]
-            receipt = history.select(self.folder, record, start["id"])["receipt"]
-            if event["verdict"] == "deadline":
+        if self.asynchronous:
+            continuous_control.replay(self, requested)
+        else:
+            for i, event in enumerate(record["events"], 1):
                 check(
-                    self.native
-                    and i == len(record["events"])
-                    and event["elapsed"] >= record["strategy"]["seconds"]
-                    and record["stopReason"] == "time"
+                    not self.reason(i - 1, self.elapsed)
+                    and record["createdAt"]
+                    <= event["at"]
+                    <= (requested or record["decisionAt"])
                 )
-                rebuilt = self.deadline_event(
-                    start, previous, prompt, receipt, self.search.selection()[1]
-                )
-            else:
-                rebuilt = self.process(
-                    start, previous, files, prompt, receipt, event.get("evaluation")
-                )
-            check_elapsed(event["elapsed"], self.elapsed)
-            self.elapsed = event["elapsed"]
-            check(digest(rebuilt | {"elapsed": self.elapsed}) == digest(event))
+                if self.continuous:
+                    # With one worker 0.4.1 primes one job per island (two for
+                    # a single island), then one replacement per consumed future.
+                    window = max(2, len(self.search.islands))
+                    first = 1 if i == 1 else i + window - 1
+                    for slot in range(first, min(i + window, record["limit"] + 1)):
+                        self.search.sample_from_island(
+                            self.search.island_for(slot),
+                            quality.POLICY["referenceLimit"],
+                        )
+                previous, files, start, prompt = self.request(i)
+                start["at"] = event["at"]
+                receipt = history.select(self.folder, record, start["id"])["receipt"]
+                if event["verdict"] == "deadline":
+                    check(
+                        (self.native or self.continuous)
+                        and record["strategy"]["seconds"] > 0
+                        and i == len(record["events"])
+                        and event["elapsed"] >= record["strategy"]["seconds"]
+                        and record["stopReason"] == "time"
+                    )
+                    rebuilt = self.deadline_event(
+                        start, previous, prompt, receipt, self.search.selection()[1]
+                    )
+                else:
+                    rebuilt = self.process(
+                        start, previous, files, prompt, receipt, event.get("evaluation")
+                    )
+                check_elapsed(event["elapsed"], self.elapsed)
+                self.elapsed = event["elapsed"]
+                check(digest(rebuilt | {"elapsed": self.elapsed}) == digest(event))
         check_elapsed(record["elapsed"], self.elapsed)
         ending = self.block or (
             "time"

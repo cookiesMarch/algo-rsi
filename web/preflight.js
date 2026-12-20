@@ -259,13 +259,15 @@ function proposalSendPreview(plan) {
 function qualityPreview(plan) {
   if (!qualityEnabled(plan)) return ''
   const count=plan.qualityContext?.referenceLimit
+  const research=plan.researchPolicy===1?
+    '<p>提案可记录研究假设和预期，后续结合已完成的开发评测回顾。独立设计不带研究记忆。</p>':''
   const autonomy=plan.qualityContext?.version===5?
     '<p>独立设计仅提供任务契约和必要上下文。其他任务可使用已授权的开发集约束余量与违反量，不发送原始解。</p>':''
   const archived=Number.isInteger(count)?`最多 ${count} 份参考版本`:'参考版本'
   const source=`后续提案可发送${archived}的授权选区改动、版本来源、开发评分与精简历史反馈。`
   const adaptive=plan.strategy.searchMode==='adaptive'
     ?'<p>独立设计可重写授权范围内的算法，仍须遵守接口、资源和硬约束。搜索记忆只引用本实验既往获准的开发集评测、重复和失败摘要。</p>':''
-  return `<p>${h(source)}首轮以原版为亲本，后续参考由搜索选择。</p>`+adaptive+autonomy+
+  return `<p>${h(source)}首轮以原版为亲本，后续参考由搜索选择。</p>`+adaptive+autonomy+research+
     '<p>固定评测器、原始数据、独立测试集、原始评测反馈及未授权代码留在本机。</p>'
 }
 
@@ -326,7 +328,7 @@ export function prepared(plan, busy, detail) {
     <div id="testInfo">${holdout(plan)}</div>
     ${plan.datasetSha256?details('开发集 SHA-256',plan.datasetSha256):''}
     <section class="authorization"><div><h2>进化策略 · ${config.direction==='min'?'越低越好':'越高越好'}</h2>
-      ${summary(params,plan)}
+      ${summary(params,plan)}${plan.candidateWorkers===2?'<p>最多 2 份提案并行，先完成先入库。限时求解依次执行，已发请求均计次。</p>':''}
       ${warning?'<p class="warn">当前预算或迭代上限不足两轮，无法独立复评。</p>':''}
     </div>
     <button type="button" class="primary" data-act="${action}" ${busy||incomplete||blocked?'disabled':''}>${busy?'已有实验运行中':plan.selftestGate?.status==='restricted'?'旧版仅支持本地预检':blocked?'自测通过后才能启动':'核对并启动进化'}</button>
@@ -350,7 +352,7 @@ export function confirmation(plan) {
   const name=signedPackingGap(plan)?(config.direction==='max'?' · 半径总和':' · BKS 差距（%）'):
     plan.study?' · '+studyScoreLabel(plan.study):''
   return `<b>基线${name} ${h(plan.baseline.score)}，${config.direction==='min'?'越低越好':'越高越好'}。最多调用 Codex ${h(params.limit)} 次，失败计次。</b>
-    ${baselineReport(plan)}${summary(params,plan)}${holdout(plan)}
+    ${baselineReport(plan)}${summary(params,plan)}${plan.candidateWorkers===2?'<p>最多 2 份提案并行，先完成先入库。限时求解依次执行，已发请求均计次。</p>':''}${holdout(plan)}
     <h2>发送给 Codex</h2><p>${h(config.goal)}</p>
     ${definition.constraints || definition.soft?definitionSummary(plan):`<p>${h(config.description)}</p>`}
     ${full?scopePreview(plan):`<p>${scope}</p>${studyFeedback(plan)}${qualityPreview(plan)}${proposalSendPreview(plan)}${selection(plan)}${proposalPreview(plan)}`}

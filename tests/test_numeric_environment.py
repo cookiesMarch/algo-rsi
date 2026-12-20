@@ -217,14 +217,27 @@ def test_long_solver_and_judge_have_distinct_deadlines(monkeypatch):
 
 
 @mac
+@pytest.mark.parametrize("width", [1, 2])
 def test_numeric_proposal_wire_keeps_reference_metrics_and_layouts_local(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, width
 ):
     """Exercise OpenEvolve and the actual CLI transport using a local reply fixture."""
     from algo_rsi.agent import CodexAgent
     from algo_rsi.projects import history, workspace
 
     files = scope.directory(PROJECT)
+    monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", str(width))
+    from openevolve.process_parallel import ProcessParallelController
+
+    callbacks = []
+    start = ProcessParallelController.start
+
+    def capture(pool):
+        callbacks.append(pool.config.evaluator.timeout)
+        start(pool)
+
+    monkeypatch.setattr(ProcessParallelController, "start", capture)
+    count = 3 if width == 1 else 6
     (tmp_path / "source").write_text(files["solver.py"])
     cli = tmp_path / "reply"
     cli.write_text(
@@ -237,6 +250,8 @@ label=json.loads(text.splitlines()[-1])["id"]
 (root/label).write_text(text)
 source=(root/"source").read_text().replace("Random(42)",f"Random({int(label[1:])})")
 response={"hypothesis":"离线协议测试","changes":{"solver.py#module":source}}
+context=json.loads(text.splitlines()[-1])["researchContext"]
+response["research"]=dict(observation="基线可行" if not context["memories"] else "前轮已评测",mechanism="更换采样",expected="改善得分")
 for e in [{"type":"thread.started","thread_id":"local"},
           {"type":"turn.started","model":sys.argv[sys.argv.index("--model")+1]},
           {"type":"item.completed","item":{"type":"agent_message","text":json.dumps(response)}},
@@ -260,27 +275,38 @@ for e in [{"type":"thread.started","thread_id":"local"},
             | {
                 "qualitySearch": True,
                 "searchMode": "adaptive",
-                "iterations": 3,
+                "iterations": count,
                 "target": 2.635983084919,
             },
-            "limit": 3,
+            "limit": count,
             "approvedDependencies": APPROVED,
         },
     )
     run = app.write(
         "/api/projects/start",
-        {"ticket": plan["ticket"], "confirm": plan["token"], "consent": True},
+        {
+            "ticket": plan["ticket"],
+            "confirm": plan["token"],
+            "consent": True,
+            **({"confirmLimit": count} if count > 4 else {}),
+        },
     )
     app.projects.worker.join(timeout=30)
     path = app.projects.folder(run["id"])
     record = history.load(path)
-    assert record["status"] == "completed" and len(record["events"]) == 3
+    assert record["status"] == "completed" and len(record["events"]) == count
+    assert record["candidateWorkers"] == width
+    assert callbacks == [width * environment.TURN_SECONDS]
+    assert (
+        callbacks[0] > width * 200
+        and record["config"]["environment"]["solverSeconds"] == 200
+    )
     assert plan["promptPreview"] == (tmp_path / "P01").read_text()
     results = {"P00": record["baseline"]}
     seen_refs = set()
     for event in record["events"]:
         label = event["id"]
-        assert event["selectionEvidence"]["auxiliaryMetricCount"] == 0
+        assert event["selectionEvidence"]["policy"] == "openevolve-0.4.1-continuous"
         text = (tmp_path / label).read_text()
         assert history.select(path, record, label)["receipt"]["prompt"] == text
         for marker in (
@@ -299,10 +325,17 @@ for e in [{"type":"thread.started","thread_id":"local"},
             assert marker not in text.lower()
         request = json.loads(text.splitlines()[-1])
         assert request["direction"] == "max" and "最大化" in request["goal"]
-        assert (
-            request["parentScore"] == results[event["parent"]]["metrics"]["radiusSum"]
-        )
-        for ref in request["qualitySearch"]["references"]:
+        policy = request["qualitySearch"]
+        if policy["explorationType"] == "independent":
+            assert "parentScore" not in request and "references" not in policy
+            assert policy["baselineScore"] == results["P00"]["metrics"]["radiusSum"]
+            assert request["researchContext"]["memories"] == []
+        else:
+            assert (
+                request["parentScore"]
+                == results[event["parent"]]["metrics"]["radiusSum"]
+            )
+        for ref in policy.get("references", []):
             seen_refs.add(ref["id"])
             assert ref["score"] == results[ref["id"]]["metrics"]["radiusSum"]
         for old in results.values():
@@ -310,6 +343,13 @@ for e in [{"type":"thread.started","thread_id":"local"},
             assert str(old["artifacts"]["circles"][0][0]) not in text
         results[label] = event["evaluation"]
     assert seen_refs
+    assert record["researchPolicy"] == 1
+    first = record["events"][0]
+    assert first["research"]["claim"]["mechanism"] == "更换采样"
+    assert first["research"]["observation"]["score"] == first["evaluation"]["score"]
+    assert any(
+        e["research"]["claim"]["observation"] == "前轮已评测" for e in record["events"]
+    )
     assert app.write("/api/projects/verify", run) == {"verified": True}
 
     def no_solver(*args, **kwargs):
@@ -322,6 +362,11 @@ for e in [{"type":"thread.started","thread_id":"local"},
         "verified": True,
         "missingInvalidOutputs": [],
     }
+    first["research"]["claim"]["mechanism"] = "篡改"
+    history.store(path, record)
+    with pytest.raises(Problem, match="复算未通过"):
+        app.write("/api/projects/verify", run | {"scope": "savedOutputs"})
+    first["research"]["claim"]["mechanism"] = "更换采样"
     record["baseline"]["artifacts"]["circles"][0][2] = 1.0
     history.store(path, record)
     with pytest.raises(Problem, match="复算未通过"):

@@ -93,7 +93,13 @@ edits={"helper.py#module":"def bonus():\n    return %d\n"%i,
        "package/compute.py#function:solve":"def solve(payload):\n    return payload + bonus() + %d\n"%i}
 if i==1:
     edits["score.py#module"]="pass\n"
-response=json.dumps(dict(hypothesis="test",changes=edits))
+if "researchContext" in payload:
+    research=dict(observation="基线",mechanism="改变更新",expected="改进")
+    if i==3:
+        edits={k:v.replace("3","2").replace("return ","return  ") for k,v in edits.items()}
+    response=json.dumps(dict(hypothesis="test",changes=edits,research=research))
+else:
+    response=json.dumps(dict(hypothesis="test",changes=edits))
 print(json.dumps(dict(type="thread.started",thread_id="local")))
 print(json.dumps(dict(type="turn.started",model=model if i==2 else None)))
 print(json.dumps(dict(type="item.completed",item=dict(type="agent_message",text=response))))
@@ -697,6 +703,10 @@ def test_adaptive_plan_receipt_and_strict_phase_replay(app, tmp_path):
             for field in ("phaseDecision", "private holdout", "private developer input")
         )
     assert search.verify(folder) == {"verified": True}
+    duplicate = record["events"][2]
+    assert duplicate["verdict"] == "duplicate" and duplicate["evaluation"] is None
+    assert duplicate["research"]["observation"]["verdict"] == "duplicate"
+    assert not duplicate["hasVersion"] and duplicate["id"] not in record["elites"]
     record["events"][1]["phaseDecision"]["remaining"] += 1
     history.store(folder, record)
     with pytest.raises(ValueError):
@@ -728,6 +738,9 @@ def test_legacy_adaptive_plan_and_unknown_policy(app):
     assert "Try a different" in prompt
     current = search.prepare(TASK, config, strategy, 4)
     assert "Try a different" not in sample(current)[0]
+    for bad in (old | {"researchPolicy": 1}, current | {"researchPolicy": True}):
+        with pytest.raises(ValueError):
+            search.prepare(TASK, config, strategy, 4, replay_record=bad)
     for bad in (legacy | {"version": 6}, legacy | {"referenceLimit": 20}):
         with pytest.raises(ValueError):
             search.prepare(

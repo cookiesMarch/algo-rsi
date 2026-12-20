@@ -87,7 +87,7 @@ Path(__file__).with_name(turn + ".stdin").write_text(prompt)
 parent = json.loads(prompt.split("Editable parent regions\n", 1)[1])
 before = next(line.strip() for line in parent["policy.py#module"].splitlines()
               if line.strip().endswith(", 10, 40, 1"))
-value = 33 if turn == "P01" else 35
+value = 32 + int(turn[1:])
 response = {"hypothesis": "local", "edits": [
     {"region": "policy.py#module", "before": before, "after": f"return {value}, 10, 40, 1"},
 ]}
@@ -101,9 +101,11 @@ print(json.dumps({"type":"turn.completed","usage":{"output_tokens":5}}))
     strategy = json.loads(files["strategy.json"])["strategy"] | {
         "qualitySearch": True,
         "searchMode": mode,
+        "islands": 1,
+        "seed": 7,
     }
     policy = routing.snapshot()
-    plan = search.prepare(files, config, strategy, 2, model_policy=policy)
+    plan = search.prepare(files, config, strategy, 6, model_policy=policy)
     folder = tmp_path / ("b" * 32)
     record = search.begin(folder, files, plan)
     trial = search.Trial(
@@ -123,16 +125,24 @@ print(json.dumps({"type":"turn.completed","usage":{"output_tokens":5}}))
     asyncio.run(trial.run(admit, lambda: None))
     assert record["stopReason"] == "calls"
     assert (tmp_path / "P01.stdin").read_text() == plan["promptPreview"]
-    (_, second) = record["events"]
-    assert second["referenceIds"]
-    stdin = (tmp_path / "P02.stdin").read_text()
-    receipt = history.select(folder, record, "P02")["receipt"]
-    assert stdin == receipt["prompt"]
-    assert sha256(stdin.encode()).hexdigest() == second["promptSha256"]
-    assert "HOLDOUT_SECRET" not in stdin and "NODE_COORD_SECTION" not in stdin
-    adaptive = mode == "adaptive"
-    assert ('"mechanisms":' in stdin) == adaptive
-    assert ("mechanismSha256" in second["references"][0]) == adaptive
+    # OpenEvolve prefetches from the initial population. A sampled reference
+    # cannot refer to an implementation that had not been evaluated yet.
+    first, second, *later = record["events"]
+    assert not first["referenceIds"] and not second["referenceIds"]
+    assert second["selectionEvidence"]["sampledAfter"] == 0
+    references = [e for e in later if e["referenceIds"]]
+    assert references
+    for event in references:
+        assert event["selectionEvidence"]["sampledAfter"] > 0
+        label = event["id"]
+        stdin = (tmp_path / (label + ".stdin")).read_text()
+        receipt = history.select(folder, record, label)["receipt"]
+        assert stdin == receipt["prompt"]
+        assert sha256(stdin.encode()).hexdigest() == event["promptSha256"]
+        assert "HOLDOUT_SECRET" not in stdin and "NODE_COORD_SECTION" not in stdin
+        adaptive = mode == "adaptive"
+        assert ('"mechanisms":' in stdin) == adaptive
+        assert ("mechanismSha256" in event["references"][0]) == adaptive
     search.Trial(folder, files, record, None).verify()
 
 

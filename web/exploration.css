@@ -215,3 +215,8 @@
   .result-lead .result-deltas { display:grid; grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); width:100%; gap:8px }
   .result-deltas b { font-size:16px }
 }
+
+.direction-story { max-width:58rem; overflow-wrap:anywhere }
+.direction-story h2 { margin:0 0 7px }
+.direction-story .research-memory-entry { margin-top:16px; padding-bottom:12px; border-bottom:1px solid var(--line) }
+.direction-story h3 { margin:0 0 4px }

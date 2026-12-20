@@ -24,6 +24,56 @@ const gainLabel=n=>n==null?'—':n>0?'改善 '+show(n):n<0?'退化 '+show(-n):'�
 const hypothesis=(record,row)=>row.hypothesis?
   `<p><b>${record.mode==='offline'?'受控提案':'模型假设'}</b>　${h(row.hypothesis)}</p>`:''
 
+export function researchJournal(rows) {
+  return rows.filter(({research})=>research?.claim)
+    .map(({id,parent,research})=>({id,parent,research}))
+}
+
+export function researchMemory(record,rows,objective) {
+  const journal=researchJournal(rows)
+  if (!journal.length) return ''
+  const index=new Map(rows.map(row=>[row.id,row]))
+  const best=journal.find(({id})=>id===record.best)
+  const recent=journal.findLast(({research})=>research.observation?.valid===true)
+  const unscored=journal.filter(({id,research})=>index.get(id).phase==='finished'&&
+    research.observation&&research.observation.valid!==true)
+  const failure=unscored.findLast(({research})=>research.observation.valid===false)??unscored.at(-1)
+  const evidence=(entry,label)=>{
+    if (!entry) return ''
+    const row=index.get(entry.id)
+    const {claim,observation}=entry.research
+    const parent=index.get(row.parent)
+    const before=objective.read(parent), after=objective.read(row)
+    const scoreText=observation?.valid===true && after!=null?
+      `${h(objective.label)} ${before==null?'':h(objective.fmt(before))+' → '}${h(objective.fmt(after))}`:''
+    const reason=row.evaluation?.artifacts?.stages?.at(-1)?.reason||row.reason||row.evaluation?.feedback
+    const measured=scoreText||(observation?.valid===true?'评测有效':
+      observation?.verdict==='duplicate'?'重复提案':row.phase==='finished'?'未计分':'待评测')
+    const version=row.hasVersion===false?cite(row.id):
+      `<button type="button" class="cite" data-pick="${h(row.id)}" data-technical-diff>${h(row.id)} · Diff</button>`
+    return `<section class="research-memory-entry">
+      <h3>${label}</h3>
+      <p>${parent?cite(parent.id)+' → ':''}${version} · ${measured}${reason&&!scoreText?' · '+h(reason):''}</p>
+      ${claim.mechanism?`<p><b>提案机制</b> ${h(claim.mechanism)}</p>`:''}
+      <details><summary>假设与预期</summary>
+        ${claim.observation?`<p><b>模型观察</b> ${h(claim.observation)}</p>`:''}
+        ${hypothesis(record,row)}
+        ${claim.expected?`<p><b>预期</b> ${h(claim.expected)}</p>`:''}
+      </details>
+    </section>`
+  }
+  const next=record.status==='running'||record.technicalOverview?.report?'':best?
+    '在相同预算和约束下配对复测基线与开发最佳，再单独对照提案机制。':
+    failure?'沿失败版本与直接父代复查评测原因，在同等条件下确认是否重现。':''
+  return `<div class="stories direction-story"><h2>研究记忆</h2>
+    <small>提案中的机制和预期是研究假设。实测来自整个版本，单项贡献待验证。</small>
+    ${evidence(best??recent,best?'开发最佳':'最近一次有效尝试')}
+    ${evidence(failure,'最近一次未计分')}
+    ${(!best&&!recent&&!failure)?evidence(journal.at(-1),'最近一次提案'):''}
+    ${next?`<p><b>下一步验证</b> ${next}</p>`:''}
+  </div>`
+}
+
 export function researchOverview(record,rows) {
   const index=new Map(rows.map(row=>[row.id,row]))
   const completed=rows.filter(row=>row.phase==='finished')
@@ -259,6 +309,7 @@ export function researchDetail(record,row,version) {
   const evidence=row.selectionEvidence
   const cause=Object.hasOwn(parentModes,row.parentSelection)?parentModes[row.parentSelection]:''
   const note=[
+    Number.isInteger(evidence?.sampledAfter)?(evidence.sampledAfter===0?'初始批次采样':`完成第${evidence.sampledAfter}次请求后采样`):'',
     Number.isInteger(evidence?.parentUses)?`亲本此前使用 ${evidence.parentUses} 次`:'',
     Number.isInteger(evidence?.attemptsSinceBest)?`距上次刷新 ${evidence.attemptsSinceBest} 次尝试`:''
   ].filter(Boolean).join(' · ')

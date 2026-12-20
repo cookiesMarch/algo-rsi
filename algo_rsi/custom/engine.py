@@ -95,7 +95,7 @@ def controller_for(
     cascade=False,
     transport=None,
 ):
-    """One OpenEvolve worker, one persistent population, one turn per grant."""
+    """A persistent OpenEvolve population with a frozen native pool width."""
     if transport is None:
         (folder / "full_rewrite_user.txt").write_text("{current_program}")
     model = LLMModelConfig(
@@ -108,7 +108,7 @@ def controller_for(
         prompt=transport or PromptConfig(template_dir=str(folder)),
         llm=LLMConfig(models=[model], retries=0),
         evaluator=EvaluatorConfig(
-            parallel_evaluations=1,
+            parallel_evaluations=getattr(search, "workers", 1),
             max_retries=0,
             cascade_evaluation=cascade,
             cascade_thresholds=[0.5, 0.5],
@@ -129,7 +129,9 @@ def controller_for(
             config,
             evaluator,
             search,
-            island_selector=lambda ctx: search.island_for(ctx.iteration),
+            island_selector=None
+            if getattr(search, "continuous", False)
+            else lambda ctx: search.island_for(ctx.iteration),
         )
     db = ProgramDatabase(config.database)
     db.add(Program(id="P00", code=algorithm, metrics={"combined_score": 1}))

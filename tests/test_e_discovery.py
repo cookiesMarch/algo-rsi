@@ -44,8 +44,11 @@ def fake_solve(case, source, *, vehicle_cap, deadline):
     )
 
 
-@pytest.mark.parametrize("mode", ["legacy", "quality", "adaptive"])
+@pytest.mark.parametrize("mode", ["legacy", "quality", "adaptive", "parallel"])
 def test_native_sampler_through_worker_and_mock_cli(tmp_path, monkeypatch, mode):
+    parallel = mode == "parallel"
+    if parallel:
+        monkeypatch.setenv("ALGO_RSI_CANDIDATE_WORKERS", "2")
     files, cfg = gh_e._reference()
     placeholder = json.dumps([{"case": "NEVER_OPEN"}])
     files = files | {cfg["test"]: placeholder}
@@ -91,7 +94,14 @@ elif label == "P02":
     edits = [{"region":"policy.py#module","before":"return 32, 10, 40, 1","after":"value = 8\n    return 32, value, 40, 1"}]
 else:
     edits = [{"region":"policy.py#module","before":"return 32, 10, 40, 1","after":"return 35, 10, 40, 1"}]
-response = {"hypothesis": label + " 离线测试", "edits": edits}
+response = {"hypothesis": "离线测试调整初始流程" if label=="P01" else "离线测试调整参数", "edits": edits}
+if "researchContext" in experiment:
+    memories=experiment["researchContext"]["memories"]
+    if label=="P01":
+        assert memories==[]
+    elif label=="P02" and experiment["explorationType"]!="independent" and memories:
+        assert any(d["id"]=="P01" for d in memories)
+    response["research"]=dict(observation="初次尝试" if label=="P01" else "参照已完成评测",mechanism="调整更新流程",expected="改善解质量")
 for event in (
     {"type": "thread.started", "thread_id": "local"},
     {"type": "turn.started"},
@@ -106,12 +116,14 @@ for event in (
     quality_search = mode != "legacy"
     if quality_search:
         strategy |= {"qualitySearch": True}
-    adaptive = mode == "adaptive"
+    adaptive = mode in ("adaptive", "parallel")
     if adaptive:
         # A seeded first task different from the historical fixed opening.
         strategy |= {"searchMode": "adaptive", "seed": 7}
     policy = routing.snapshot()
-    plan = search.prepare(files, cfg, strategy, 3, model_policy=policy)
+    plan = search.prepare(
+        files, cfg, strategy, 8 if adaptive else 3, model_policy=policy
+    )
     folder = tmp_path / ("a" * 32)
     record = search.begin(folder, files, plan)
     trial = search.Trial(
@@ -127,15 +139,19 @@ for event in (
 
     asyncio.run(trial.run(admit, lambda: None))
     assert record["stopReason"] == "calls" and record["selected"] == "P00"
-    a, b, c = record["events"]
-    assert [e["verdict"] for e in record["events"]] == [
+    a, b, c = record["events"][:3]
+    assert [e["verdict"] for e in record["events"][:3]] == [
         "tie",
         "invalid_candidate",
         "tie",
     ]
     assert a["changeLevel"] == "L4" and "operators.py:perform" in a["changedComponents"]
-    assert b["referenceIds"] == ["P01"]
-    assert c["referenceIds"] == (["P00"] if quality_search else ["P01"])
+    if adaptive:
+        assert all(e["selectionEvidence"]["sampledAfter"] == 0 for e in (a, b, c))
+        assert all(e["parent"] == "P00" and e["referenceIds"] == [] for e in (a, b, c))
+    else:
+        assert b["referenceIds"] == ["P01"]
+        assert c["referenceIds"] == (["P00"] if quality_search else ["P01"])
     assert "P02" not in record["elites"] and c["changeLevel"] == "L1"
     for event in record["events"]:
         receipt = history.select(folder, record, event["id"])["receipt"]
@@ -158,12 +174,33 @@ for event in (
             )
         )
     assert (tmp_path / "P01").read_text() == plan["promptPreview"]
-    assert "P01 离线测试" in (tmp_path / "P02").read_text()
-    assert (
+    if parallel:
+        assert record["candidateWorkers"] == 2
+        assert b["dispatchedAfter"] == 0
+        assert "离线测试调整初始流程" not in (tmp_path / "P02").read_text()
+    else:
+        assert "离线测试调整初始流程" in (tmp_path / "P02").read_text()
+    assert any(
         '"violations":[{"cap":1,"case":1,"vehicles":2}]'
-        in (tmp_path / "P03").read_text()
+        in (tmp_path / e["id"]).read_text()
+        for e in record["events"][2:]
     )
     if adaptive:
+        after_window = [
+            e
+            for e in record["events"]
+            if e["selectionEvidence"]["sampledAfter"] and e["referenceIds"]
+        ]
+        assert after_window
+        for row in after_window:
+            sent = (tmp_path / row["id"]).read_text()
+            for ref in row["references"]:
+                if ref["id"] in row["referenceIds"]:
+                    assert ref["sourceSha256"] in sent
+        assert plan["researchPolicy"] == 1
+        assert a["research"]["claim"]["mechanism"] == "调整更新流程"
+        assert b["research"]["claim"]["observation"] == "参照已完成评测"
+        assert b["research"]["observation"]["valid"] is False
         assert plan["qualityContext"]["version"] == 5
         assert a["explorationType"] == "innovation"
         for event in record["events"]:
@@ -173,7 +210,9 @@ for event in (
             assert "Try a different" not in sent
             assert event["phaseDecision"]["task"] == event["explorationType"]
             assert f'"explorationType":"{event["explorationType"]}"' in sent
-        assert b["phaseDecision"]["weights"][2] > 0
+        assert (
+            b["phaseDecision"]["weights"][2] == 0
+        )  # No initial inspirations to combine.
     elif quality_search:
         assert plan["qualityContext"]["version"] == 1
         assert all(event["promptVersion"] == 2 for event in record["events"])

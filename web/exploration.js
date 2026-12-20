@@ -1,4 +1,4 @@
-import {methodOverview,researchOverview,technicalOverview} from './research.js'
+import {researchJournal,methodOverview,researchMemory,researchOverview,technicalOverview} from './research.js'
 import {isNativeStudy,meanGainPct,studyScoreLabel} from './gh-results.js'
 import {chart,displayObjective,mountCurve,packingGap,signedPackingGap} from './curve.js'
 import {sampleNote} from './gallery.js'
@@ -390,11 +390,12 @@ export function exploration(record,rows,chosen,tree,results='',technicalDetails=
   const tabs=results?{overview:'AI 概述',tree:'进化过程',programs:'程序版本',results:record.status==='running'?'当前结果':'最终结果'}:panels
   const story=technicalDetails?technicalOverview(record,rows,
     studyScoreLabel(record.study)):record.study?.algorithmMode==='full'?researchOverview(record,rows):overview(record,rows)
+  const memory=researchMemory(record,rows,displayObjective(record))
   return `${circleComparison(record,rows)}${chart(rows,chosen,record,!technicalDetails)}<div class="explore">
     <div class="explore-tabs" role="group" aria-label="探索视图">
       ${Object.entries(tabs).map(([key,title])=>`<button type="button" data-explore="${key}">${title}</button>`).join('')}
     </div>
-    <div data-panel="overview">${story}</div>
+    <div data-panel="overview">${memory}${story}</div>
     <div data-panel="tree" hidden>${tree}</div>
     <div data-panel="programs" hidden></div>
     ${results?`<div data-panel="results" hidden>${results}</div>`:''}
@@ -404,10 +405,12 @@ export function exploration(record,rows,chosen,tree,results='',technicalDetails=
 function reportEvidence(record,rows,selected) {
   const winner=rows.find(row=>row.id===record.best)??rows[0]
   const supplemental=record.supplement
+  const research=researchJournal(rows)
   return {
     run:record.id,
     status:record.status,
     reason:record.reason??null,
+    ...(research.length?{research}:{}),
     direction:config(record).direction,
     development:{
       baseline:{version:'P00',evaluation:record.baseline},
